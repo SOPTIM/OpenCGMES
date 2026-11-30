@@ -32,6 +32,7 @@ import de.soptim.opencgmes.cimxmlcli.schema.LoadedSchema;
 import de.soptim.opencgmes.cimxmlcli.source.CimSource;
 import de.soptim.opencgmes.cimxmlcli.source.FileTreeSourceProvider;
 import de.soptim.opencgmes.cimxmlcli.source.SourceException;
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionContext;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionException;
 import de.soptim.opencgmes.cimxmlcli.validation.FullModelOnlyRule;
@@ -46,6 +47,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.jena.graph.Graph;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Orchestrates the conversion: loads and registers all RDFS profiles, parses all CIMXML models
@@ -56,6 +59,8 @@ import org.apache.jena.graph.Graph;
  * the run. Create a new converter for every conversion.
  */
 public final class Cimxml2JsonLdConverter {
+
+  private static final Logger LOG = LoggerFactory.getLogger(Cimxml2JsonLdConverter.class);
 
   private final FileTreeSourceProvider schemaSources;
   private final FileTreeSourceProvider modelSources;
@@ -89,7 +94,7 @@ public final class Cimxml2JsonLdConverter {
    * expanded or, with {@code compact}, compacted JSON-LD.
    */
   public static Cimxml2JsonLdConverter createDefault(boolean compact, ProgressListener progress) {
-    final var warnings = new CountingErrorHandler();
+    final var warnings = new CountingErrorHandler(progress.showsWarningMessages());
     final var parser = new CimXmlParser(warnings);
     return new Cimxml2JsonLdConverter(
         new FileTreeSourceProvider(".rdf"),
@@ -124,7 +129,12 @@ public final class Cimxml2JsonLdConverter {
     final var dataset = new DatasetAssembler().assemble(context);
     progress.writingStarted(target.path());
     final var start = System.nanoTime();
-    final var bytes = writer.write(dataset, target);
+    final long bytes;
+    try {
+      bytes = writer.write(dataset, target);
+    } catch (IOException e) {
+      throw new IOException("cannot write " + target.path() + ": " + Exceptions.describe(e), e);
+    }
     final var quads = dataset.getGraphs().stream().mapToLong(Graph::size).sum();
     progress.writingFinished(
         target.path(), quads, bytes, Duration.ofNanos(System.nanoTime() - start));
@@ -199,11 +209,20 @@ public final class Cimxml2JsonLdConverter {
     try (var sources = provider.open(folder)) {
       while (sources.hasNext()) {
         found++;
+        final var source = sources.next();
         try {
-          handler.handle(found, sources.next());
+          handler.handle(found, source);
         } catch (SourceException e) {
           // Only this source failed; continue with the next one
           problems.add(e.getProblem());
+        } catch (RuntimeException e) {
+          final var outOfMemory = Exceptions.findCause(e, OutOfMemoryError.class);
+          if (outOfMemory.isPresent()) {
+            throw outOfMemory.get();
+          }
+          // A parser error that has no message of its own; keep the other problems
+          LOG.debug("Unexpected error in {}", source.displayPath(), e);
+          problems.add(Problem.of(source.displayPath(), "cannot read: unexpected error: " + e));
         }
       }
       // Unreadable or too deeply nested ZIP archives

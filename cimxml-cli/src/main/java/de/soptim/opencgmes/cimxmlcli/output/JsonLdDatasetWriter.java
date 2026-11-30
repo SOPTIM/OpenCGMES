@@ -18,6 +18,7 @@
 
 package de.soptim.opencgmes.cimxmlcli.output;
 
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -62,20 +63,53 @@ public final class JsonLdDatasetWriter {
     Files.createDirectories(dir);
     // Not Files.createTempFile: that restricts the permissions to the owner
     final var tmp = dir.resolve("." + path.getFileName() + "." + UUID.randomUUID() + ".tmp");
+    // finally does not run on Ctrl+C or docker stop
+    final var cleanup = new Thread(() -> deleteQuietly(tmp), "cimxml2jsonld-cleanup");
+    Runtime.getRuntime().addShutdownHook(cleanup);
     try {
       try (var out = open(tmp, target.gzip())) {
         if (compact) {
           PrefixSanitizer.sanitize(dataset);
         }
         // Expanded form ignores the prefixes
-        RDFDataMgr.write(
-            out, dataset, compact ? RDFFormat.JSONLD11_PRETTY : RDFFormat.JSONLD11_PLAIN);
+        writeJsonLd(out, dataset);
       }
       copyPermissions(path, tmp);
       move(tmp, path);
       return Files.size(path);
     } finally {
+      removeShutdownHook(cleanup);
       Files.deleteIfExists(tmp);
+    }
+  }
+
+  private static void removeShutdownHook(Thread hook) {
+    try {
+      Runtime.getRuntime().removeShutdownHook(hook);
+    } catch (IllegalStateException ignored) {
+      // The JVM is already shutting down; the hook deletes the file
+    }
+  }
+
+  private static void deleteQuietly(Path file) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException ignored) {
+      // Nothing more to do while shutting down
+    }
+  }
+
+  private void writeJsonLd(OutputStream out, DatasetGraph dataset) throws IOException {
+    try {
+      RDFDataMgr.write(
+          out, dataset, compact ? RDFFormat.JSONLD11_PRETTY : RDFFormat.JSONLD11_PLAIN);
+    } catch (RuntimeException e) {
+      // Jena wraps write errors, e.g. a full disk
+      final var io = Exceptions.findCause(e, IOException.class);
+      if (io.isPresent()) {
+        throw io.get();
+      }
+      throw e;
     }
   }
 

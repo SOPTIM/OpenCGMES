@@ -57,16 +57,22 @@ public class EntsoeIntegrationTest {
         Files.isDirectory(folder));
   }
 
-  /** Converts and reads the result back; returns the validated input. */
+  /**
+   * Converts in expanded and in compacted form and reads both results back; returns the validated
+   * input.
+   */
   private ConversionContext convertAndRoundtrip(Path rdfs, Path models) throws Exception {
-    final var target = OutputTarget.of(tmp.getRoot().toPath().resolve("out.jsonld.gz"));
-    final var context =
-        Cimxml2JsonLdConverter.createDefault(false, ProgressListener.NONE)
-            .convert(rdfs, models, target);
+    ConversionContext context = null;
+    for (var compact : new boolean[] {false, true}) {
+      final var target =
+          OutputTarget.of(tmp.getRoot().toPath().resolve("out-" + compact + ".jsonld.gz"));
+      context =
+          Cimxml2JsonLdConverter.createDefault(compact, ProgressListener.NONE)
+              .convert(rdfs, models, target);
 
-    final var expected = TestData.graphSizes(new DatasetAssembler().assemble(context));
-    final var read = RDFDataMgr.loadDatasetGraph(target.path().toString());
-    assertEquals(expected, TestData.graphSizes(read));
+      final var read = RDFDataMgr.loadDatasetGraph(target.path().toString());
+      TestData.assertSameGraphs(new DatasetAssembler().assemble(context), read);
+    }
     return context;
   }
 

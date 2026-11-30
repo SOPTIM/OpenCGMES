@@ -39,28 +39,45 @@ public final class CountingErrorHandler implements ErrorHandler {
   private static final Pattern QUOTED = Pattern.compile("'[^']*'");
   private static final int MAX_KIND_LENGTH = 80;
 
-  private final List<String> warnings = new ArrayList<>();
+  private final boolean keepMessages;
+  private final Map<String, Integer> counts = new LinkedHashMap<>();
+  private final List<String> messages = new ArrayList<>();
+
+  /** Creates a handler that only counts the warnings per kind. */
+  public CountingErrorHandler() {
+    this(false);
+  }
+
+  /**
+   * Creates a handler. With {@code keepMessages} it also keeps every single message, which for a
+   * large model can take hundreds of MB.
+   */
+  public CountingErrorHandler(boolean keepMessages) {
+    this.keepMessages = keepMessages;
+  }
 
   /** Forgets the warnings of the previous source. */
   public void reset() {
-    warnings.clear();
+    counts.clear();
+    messages.clear();
   }
 
   /** Returns the warnings collected since the last {@link #reset()}. */
   public WarningSummary summary() {
-    final var counts = new LinkedHashMap<String, Integer>();
-    warnings.forEach(w -> counts.merge(kindOf(w), 1, Integer::sum));
     // Most frequent kind first
     final var sorted = new LinkedHashMap<String, Integer>();
     counts.entrySet().stream()
         .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
         .forEach(e -> sorted.put(e.getKey(), e.getValue()));
-    return new WarningSummary(sorted, warnings);
+    return new WarningSummary(sorted, messages);
   }
 
   @Override
   public void warning(String message, long line, long col) {
-    warnings.add(format(message, line, col));
+    counts.merge(kindOf(message), 1, Integer::sum);
+    if (keepMessages) {
+      messages.add(format(message, line, col));
+    }
   }
 
   /** The cimxml parser throws right after reporting an error, so only the message is kept. */

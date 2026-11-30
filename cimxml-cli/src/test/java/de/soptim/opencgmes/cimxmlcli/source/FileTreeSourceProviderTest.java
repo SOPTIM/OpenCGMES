@@ -25,11 +25,16 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimxmlcli.validation.Problem;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -132,6 +137,65 @@ public class FileTreeSourceProviderTest {
       assertEquals(
           List.of("broken.zip", "outer.zip!/inner.zip"),
           sources.problems().stream().map(Problem::location).toList());
+    }
+  }
+
+  @Test
+  public void followsLinkedFolders() throws IOException {
+    final var root = tmp.newFolder("root").toPath();
+    final var elsewhere = tmp.newFolder("elsewhere").toPath();
+    write(root.resolve("EQ.xml"), "eq");
+    write(elsewhere.resolve("SSH.xml"), "ssh");
+    Files.createSymbolicLink(root.resolve("linked"), elsewhere);
+
+    assertEquals(
+        List.of("EQ.xml=eq", "linked/SSH.xml=ssh"), scan(root, new FileTreeSourceProvider(".xml")));
+  }
+
+  @Test
+  public void reportsLinkLoopsAndBrokenLinks() throws IOException {
+    final var root = tmp.getRoot().toPath();
+    write(root.resolve("sub/EQ.xml"), "eq");
+    Files.createSymbolicLink(root.resolve("sub/loop"), root);
+    Files.createSymbolicLink(root.resolve("TP.xml"), root.resolve("missing.xml"));
+
+    try (var sources = new FileTreeSourceProvider(".xml").open(root)) {
+      assertEquals(List.of("sub/EQ.xml=eq"), readAll(sources));
+      assertEquals(
+          List.of("TP.xml", "sub/loop"),
+          sources.problems().stream().map(Problem::location).sorted().toList());
+    }
+  }
+
+  @Test
+  public void ignoresMacOsMetadata() throws IOException {
+    final var root = tmp.getRoot().toPath();
+    write(root.resolve("._EQ.xml"), "resource fork");
+    write(root.resolve("__MACOSX/EQ.xml"), "resource fork");
+    write(
+        root.resolve("igm.zip"),
+        zip(entries("EQ.xml", "eq", "__MACOSX/._EQ.xml", "fork", "dir/._TP.xml", "fork")));
+
+    assertEquals(List.of("igm.zip!/EQ.xml=eq"), scan(root, new FileTreeSourceProvider(".xml")));
+  }
+
+  @Test
+  public void explainsEntryNamesThatAreNotUtf8() throws IOException {
+    final var root = tmp.getRoot().toPath();
+    // Like archives from older Windows versions: CP437 names without the UTF-8 flag
+    final var bytes = new ByteArrayOutputStream();
+    try (var zip = new ZipOutputStream(bytes, Charset.forName("CP437"))) {
+      zip.putNextEntry(new ZipEntry("\u00dcbertragungsnetz/EQ.xml"));
+      zip.write("eq".getBytes(StandardCharsets.UTF_8));
+      zip.closeEntry();
+    }
+    write(root.resolve("igm.zip"), bytes.toByteArray());
+
+    try (var sources = new FileTreeSourceProvider(".xml").open(root)) {
+      assertEquals(List.of(), readAll(sources));
+      final var problem = sources.problems().getFirst();
+      assertEquals("igm.zip", problem.location());
+      assertTrue(problem.hint(), problem.hint().contains("not UTF-8 encoded"));
     }
   }
 

@@ -28,6 +28,8 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -133,6 +135,35 @@ public class Cimxml2JsonLdCommandTest {
   public void invalidOutputExtensionIsUsageError() {
     assertEquals(2, run("-s", schema, "-m", model, "-o", output + ".ttl"));
     assertTrue(err.toString(), err.toString().contains("must end with .jsonld or .jsonld.gz"));
+  }
+
+  @Test
+  public void directoryAsOutputIsUsageError() throws IOException {
+    final var dir = tmp.newFolder("out.jsonld").getPath();
+    assertEquals(2, run("-s", schema, "-m", model, "-o", dir));
+    assertTrue(err.toString(), err.toString().contains("is a directory"));
+  }
+
+  @Test
+  public void fileAsOutputFolderIsUsageError() throws IOException {
+    final var file = tmp.newFile("file").toPath();
+    assertEquals(2, run("-s", schema, "-m", model, "-o", file.resolve("out.jsonld").toString()));
+    assertTrue(err.toString(), err.toString().contains("is not a directory"));
+  }
+
+  @Test
+  public void readOnlyOutputFolderIsUsageError() throws IOException {
+    final var dir = tmp.newFolder("readonly").toPath();
+    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"));
+    try {
+      Assume.assumeFalse("runs as root", Files.isWritable(dir));
+
+      assertEquals(2, run("-s", schema, "-m", model, "-o", dir.resolve("out.jsonld").toString()));
+      assertTrue(err.toString(), err.toString().contains("cannot create a file in"));
+      assertTrue(err.toString(), err.toString().contains("access denied"));
+    } finally {
+      Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+    }
   }
 
   @Test

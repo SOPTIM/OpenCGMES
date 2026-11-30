@@ -30,18 +30,31 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import de.soptim.opencgmes.cimxml.graph.CimProfile;
+import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
+import de.soptim.opencgmes.cimxml.parser.RdfXmlParser;
+import de.soptim.opencgmes.cimxml.sparql.core.CimDatasetGraph;
+import de.soptim.opencgmes.cimxmlcli.model.CimXmlModelReader;
+import de.soptim.opencgmes.cimxmlcli.model.CountingErrorHandler;
 import de.soptim.opencgmes.cimxmlcli.model.ParsedModel;
+import de.soptim.opencgmes.cimxmlcli.output.JsonLdDatasetWriter;
+import de.soptim.opencgmes.cimxmlcli.output.OutputTarget;
 import de.soptim.opencgmes.cimxmlcli.progress.ProgressListener;
+import de.soptim.opencgmes.cimxmlcli.schema.CimXmlSchemaLoader;
+import de.soptim.opencgmes.cimxmlcli.source.FileTreeSourceProvider;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionContext;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionException;
 import de.soptim.opencgmes.cimxmlcli.validation.Problem;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
+import java.util.Set;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -213,6 +226,117 @@ public class Cimxml2JsonLdConverterTest {
     assertEquals("MINI_EQ.xml", problem.location());
     assertTrue(problem.message(), problem.message().contains(EQ_IRI));
     assertTrue(problem.hint(), problem.hint().contains("schema folder"));
+  }
+
+  @Test
+  public void namesOnlyTheMissingProfiles() throws Exception {
+    final var missing = "http://example.org/Missing/1/0";
+    write(models.resolve("MINI_EQ.xml"), fullModel(CIM16, EQ_IRI, missing));
+
+    final var problem = single(problems());
+    assertEquals("MINI_EQ.xml", problem.location());
+    assertTrue(problem.message(), problem.message().endsWith("[" + missing + "]"));
+  }
+
+  @Test
+  public void rejectsAMissingFileHeaderProfile() throws Exception {
+    Files.delete(rdfs.resolve("FileHeader.rdf"));
+
+    final var problem = single(problems());
+    assertEquals("cgmes:schema:FH", problem.location());
+    assertTrue(problem.message(), problem.message().contains(CIM16));
+    assertTrue(problem.hint(), problem.hint().contains("FileHeader.rdf"));
+  }
+
+  @Test
+  public void rejectsTwoSchemaFilesForTheSameGraph() throws Exception {
+    // A separate EQ variant with its own version IRI, e.g. EquipmentOperation
+    final var otherIri = "http://entsoe.eu/CIM/EquipmentOperation/3/1";
+    write(
+        rdfs.resolve("EquipmentOperation.rdf"),
+        read("/igm-2415/rdfs/EquipmentProfile.rdf").replace(EQ_IRI, otherIri));
+    write(models.resolve("MINI_EQ.xml"), fullModel(CIM16, EQ_IRI, otherIri));
+
+    final var problem = single(problems());
+    assertEquals("cgmes:schema:EQ", problem.location());
+    assertTrue(
+        problem.message(),
+        problem.message().contains("[EquipmentOperation.rdf, EquipmentProfile.rdf]")
+            || problem.message().contains("[EquipmentProfile.rdf, EquipmentOperation.rdf]"));
+  }
+
+  @Test
+  public void reportsUnexpectedParserErrorsAndKeepsChecking() throws Exception {
+    final var warnings = new CountingErrorHandler();
+    final var parser =
+        new CimXmlParser(warnings) {
+          @Override
+          public CimDatasetGraph parseCimModel(InputStream inputStream) {
+            throw new IllegalStateException("parser bug");
+          }
+        };
+    final var converter =
+        new Cimxml2JsonLdConverter(
+            new FileTreeSourceProvider(".rdf"),
+            new FileTreeSourceProvider(".xml"),
+            new CimXmlSchemaLoader(new RdfXmlParser(), parser.getCimProfileRegistry()),
+            new CimXmlModelReader(parser, warnings),
+            Cimxml2JsonLdConverter.defaultRules(),
+            new JsonLdDatasetWriter(false),
+            ProgressListener.NONE);
+
+    final var e =
+        assertThrows(ConversionException.class, () -> converter.readAndValidate(rdfs, models));
+
+    // One problem per model, each with its path
+    assertEquals(
+        List.of(TestData.MINI_MODELS), e.getProblems().stream().map(Problem::location).toList());
+    assertTrue(
+        e.getProblems().getFirst().message(),
+        e.getProblems().getFirst().message().contains("parser bug"));
+  }
+
+  @Test
+  public void reportsUnreadableFoldersAndKeepsChecking() throws Exception {
+    final var hidden = Files.createDirectories(models.resolve("hidden"));
+    Files.move(models.resolve("MINI_TP.xml"), hidden.resolve("MINI_TP.xml"));
+    Files.setPosixFilePermissions(hidden, Set.of());
+    try {
+      Assume.assumeFalse("runs as root", Files.isReadable(hidden));
+
+      final var problems = problems();
+      assertEquals(
+          "hidden",
+          problems.stream()
+              .filter(p -> p.message().contains("access denied"))
+              .findFirst()
+              .orElseThrow(() -> new AssertionError(problems.toString()))
+              .location());
+    } finally {
+      Files.setPosixFilePermissions(hidden, PosixFilePermissions.fromString("rwx------"));
+    }
+  }
+
+  @Test
+  public void namesTheTargetAndTheReasonWhenWritingFails() throws Exception {
+    final var dir = tmp.newFolder("readonly").toPath();
+    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"));
+    try {
+      Assume.assumeFalse("runs as root", Files.isWritable(dir));
+      final var target = OutputTarget.of(dir.resolve("out.jsonld"));
+
+      final var e =
+          assertThrows(
+              IOException.class,
+              () ->
+                  Cimxml2JsonLdConverter.createDefault(false, ProgressListener.NONE)
+                      .convert(rdfs, models, target));
+
+      assertTrue(e.getMessage(), e.getMessage().startsWith("cannot write " + target.path()));
+      assertTrue(e.getMessage(), e.getMessage().endsWith(": access denied"));
+    } finally {
+      Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+    }
   }
 
   @Test

@@ -18,4 +18,10 @@
     <!-- See EI_EXPOSE_REP above. -->
     <Bug pattern="EI_EXPOSE_REP2"/>
   </Match>
+  <Match>
+    <!-- Rethrows Jena's wrapped write errors that have no IOException cause unchanged. -->
+    <Class name="de.soptim.opencgmes.cimxmlcli.output.JsonLdDatasetWriter"/>
+    <Method name="writeJsonLd"/>
+    <Bug pattern="THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"/>
+  </Match>
 </FindBugsFilter>

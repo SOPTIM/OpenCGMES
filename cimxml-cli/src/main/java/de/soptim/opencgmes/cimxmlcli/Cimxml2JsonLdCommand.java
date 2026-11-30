@@ -21,6 +21,7 @@ package de.soptim.opencgmes.cimxmlcli;
 import de.soptim.opencgmes.cimxmlcli.output.OutputTarget;
 import de.soptim.opencgmes.cimxmlcli.progress.ConsoleProgressReporter;
 import de.soptim.opencgmes.cimxmlcli.progress.Verbosity;
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionException;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -120,7 +121,7 @@ public final class Cimxml2JsonLdCommand implements Callable<Integer> {
           "cimxml2jsonld: " + e.getProblems().size() + " problem(s) found, nothing was written:");
       e.getProblems().forEach(p -> err.println("  " + p.format().replace("\n", "\n  ")));
     } catch (IOException e) {
-      err.println("cimxml2jsonld: " + e.getMessage());
+      err.println("cimxml2jsonld: " + Exceptions.describe(e));
       printStackTrace(err, e, verbosity);
     } catch (OutOfMemoryError e) {
       err.println(outOfMemoryMessage());
@@ -135,12 +136,7 @@ public final class Cimxml2JsonLdCommand implements Callable<Integer> {
   }
 
   static boolean causedByOutOfMemory(Throwable e) {
-    for (var cause = e; cause != null; cause = cause.getCause()) {
-      if (cause instanceof OutOfMemoryError) {
-        return true;
-      }
-    }
-    return false;
+    return Exceptions.findCause(e, OutOfMemoryError.class).isPresent();
   }
 
   private String outOfMemoryMessage() {
@@ -182,7 +178,9 @@ public final class Cimxml2JsonLdCommand implements Callable<Integer> {
     requireDirectory(schemaFolder, "--schema");
     requireDirectory(modelFolder, "--model");
     try {
-      return OutputTarget.of(outputFile);
+      final var target = OutputTarget.of(outputFile);
+      target.checkWritable();
+      return target;
     } catch (IllegalArgumentException e) {
       throw usageError("--output: " + e.getMessage() + ".");
     }

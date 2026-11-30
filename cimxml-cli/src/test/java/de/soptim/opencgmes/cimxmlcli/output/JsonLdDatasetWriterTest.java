@@ -33,11 +33,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.graph.Triple;
+import org.apache.jena.graph.impl.GraphBase;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
+import org.apache.jena.util.iterator.ExtendedIterator;
+import org.apache.jena.util.iterator.NiceIterator;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -59,15 +64,13 @@ public class JsonLdDatasetWriterTest {
   }
 
   private void assertRoundtrip(String fileName, boolean compact) throws IOException {
-    final var expected = TestData.graphSizes(dataset);
     final var target = OutputTarget.of(out.resolve(fileName));
 
     final var bytes = new JsonLdDatasetWriter(compact).write(dataset, target);
 
     assertEquals(Files.size(target.path()), bytes);
     final var read = RDFDataMgr.loadDatasetGraph(target.path().toString());
-    assertEquals(expected, TestData.graphSizes(read));
-    assertTrue(read.getDefaultGraph().isEmpty());
+    TestData.assertSameGraphs(dataset, read);
   }
 
   @Test
@@ -90,6 +93,77 @@ public class JsonLdDatasetWriterTest {
     final var head = Files.readAllBytes(out.resolve("igm.jsonld.gz"));
     assertEquals((byte) 0x1f, head[0]);
     assertEquals((byte) 0x8b, head[1]);
+  }
+
+  @Test
+  public void roundtripsGzippedCompactedJsonLd() throws IOException {
+    assertRoundtrip("igm.jsonld.gz", true);
+  }
+
+  @Test(timeout = 60_000)
+  public void removesTheTempFileWhenTheJvmStops() throws Exception {
+    // A writer blocked on its first byte stands in for a run that is stopped with Ctrl+C
+    final var fifo = out.resolve("blocked");
+    assumeTrue(new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor() == 0);
+    final var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    final var process =
+        new ProcessBuilder(
+                java,
+                "-cp",
+                System.getProperty("java.class.path"),
+                StoppedWriter.class.getName(),
+                out.resolve("igm.jsonld").toString(),
+                fifo.toString())
+            .inheritIO()
+            .start();
+    try {
+      // Opening the FIFO for reading lets the writer start and then wait for us
+      try (var in = Files.newInputStream(fifo)) {
+        assertEquals('x', in.read());
+        assertEquals(1, countTempFiles());
+        process.destroy();
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS));
+      }
+    } finally {
+      process.destroyForcibly();
+    }
+    assertEquals(0, countTempFiles());
+  }
+
+  /** Starts writing to {@code args[0]}, signals on the FIFO {@code args[1]} and blocks. */
+  public static final class StoppedWriter {
+    private StoppedWriter() {}
+
+    public static void main(String[] args) throws IOException {
+      final var fifo = Path.of(args[1]);
+      final var graph =
+          new GraphBase() {
+            @Override
+            protected ExtendedIterator<Triple> graphBaseFind(Triple triple) {
+              try (var signal = Files.newOutputStream(fifo)) {
+                signal.write('x');
+                Thread.sleep(Long.MAX_VALUE);
+              } catch (IOException e) {
+                throw new UncheckedIOException(e);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return NiceIterator.emptyIterator();
+            }
+          };
+      // Links the graph instead of copying it
+      final var dataset = DatasetGraphFactory.createGeneral();
+      dataset.addGraph(NodeFactory.createURI("urn:g"), graph);
+      new JsonLdDatasetWriter(false).write(dataset, OutputTarget.of(Path.of(args[0])));
+    }
+  }
+
+  private long countTempFiles() throws IOException {
+    try (Stream<Path> files = Files.list(out)) {
+      return files.filter(f -> f.getFileName().toString().endsWith(".tmp")).count();
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
+    }
   }
 
   @Test

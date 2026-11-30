@@ -18,8 +18,12 @@
 
 package de.soptim.opencgmes.cimxmlcli.output;
 
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * The output file and its format, derived from the file name.
@@ -49,5 +53,37 @@ public record OutputTarget(Path path, boolean gzip) {
     }
     throw new IllegalArgumentException(
         "'" + path + "' must end with " + JSONLD + " or " + JSONLD_GZ);
+  }
+
+  /**
+   * Checks that the file can be written, before any input is read.
+   *
+   * @throws IllegalArgumentException if it cannot be written, with the reason
+   */
+  public void checkWritable() {
+    final var file = path.toAbsolutePath();
+    if (Files.isDirectory(file)) {
+      throw new IllegalArgumentException("'" + path + "' is a directory");
+    }
+    // The writer creates missing folders; check the nearest existing one
+    var dir = file.getParent();
+    while (dir != null && Files.notExists(dir)) {
+      dir = dir.getParent();
+    }
+    if (dir == null) {
+      return;
+    }
+    if (!Files.isDirectory(dir)) {
+      throw new IllegalArgumentException("'" + dir + "' is not a directory");
+    }
+    // More reliable than Files.isWritable on mounted volumes and with ACLs
+    final var probe = dir.resolve("." + file.getFileName() + "." + UUID.randomUUID() + ".probe");
+    try {
+      Files.createFile(probe);
+      Files.delete(probe);
+    } catch (IOException e) {
+      throw new IllegalArgumentException(
+          "cannot create a file in '" + dir + "': " + Exceptions.reason(e), e);
+    }
   }
 }

@@ -27,7 +27,7 @@ import java.util.Map;
  * The parser warnings of one source, grouped by kind.
  *
  * @param countsByKind number of warnings per kind, most frequent first
- * @param messages all individual warning messages, for verbose output
+ * @param messages the individual warning messages for verbose output; empty if they were not kept
  */
 public record WarningSummary(Map<String, Integer> countsByKind, List<String> messages) {
 
@@ -42,6 +42,6 @@ public record WarningSummary(Map<String, Integer> countsByKind, List<String> mes
 
   /** Returns the total number of warnings. */
   public int total() {
-    return messages.size();
+    return countsByKind.values().stream().mapToInt(Integer::intValue).sum();
   }
 }

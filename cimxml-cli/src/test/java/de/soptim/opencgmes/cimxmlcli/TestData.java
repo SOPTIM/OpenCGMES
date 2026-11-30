@@ -18,6 +18,9 @@
 
 package de.soptim.opencgmes.cimxmlcli;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
 import de.soptim.opencgmes.cimxmlcli.progress.ProgressListener;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionContext;
 import de.soptim.opencgmes.cimxmlcli.validation.ConversionException;
@@ -94,6 +97,22 @@ public final class TestData {
         .listGraphNodes()
         .forEachRemaining(g -> sizes.put(g.getURI(), (long) dataset.getGraph(g).size()));
     return sizes;
+  }
+
+  /**
+   * Asserts that both datasets have the same named graphs with the same content, compared by graph
+   * isomorphism so that changed IRIs or literals are noticed, not only missing triples.
+   */
+  public static void assertSameGraphs(DatasetGraph expected, DatasetGraph actual) {
+    assertEquals(graphSizes(expected), graphSizes(actual));
+    expected
+        .listGraphNodes()
+        .forEachRemaining(
+            name ->
+                assertTrue(
+                    "graph " + name + " differs",
+                    expected.getGraph(name).isIsomorphicWith(actual.getGraph(name))));
+    assertTrue("default graph is empty", actual.getDefaultGraph().isEmpty());
   }
 
   /** Returns the content of a test resource. */

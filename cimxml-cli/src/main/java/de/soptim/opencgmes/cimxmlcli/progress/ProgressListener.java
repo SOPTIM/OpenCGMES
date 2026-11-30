@@ -24,11 +24,16 @@ import de.soptim.opencgmes.cimxmlcli.validation.Problem;
 import java.nio.file.Path;
 import java.time.Duration;
 
-/** Receives progress events of a conversion. All methods do nothing by default. */
+/** Receives progress events of a conversion. All event methods do nothing by default. */
 public interface ProgressListener {
 
   /** A listener that ignores all events. */
   ProgressListener NONE = new ProgressListener() {};
+
+  /** Whether the individual parser warnings are shown; otherwise only their counts are kept. */
+  default boolean showsWarningMessages() {
+    return false;
+  }
 
   /** Reading the RDFS profiles of {@code folder} starts. */
   default void schemaReadingStarted(Path folder) {}

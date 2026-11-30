@@ -15,7 +15,7 @@ cimxml2jsonld -s <rdfs-folder> -m <igm-folder> -o <file.jsonld | file.jsonld.gz>
 | --- | --- |
 | `-s`, `--schema <dir>` | Folder with the CGMES RDFS files. Required. |
 | `-m`, `--model <dir>` | Folder with the CIMXML files of one IGM. Required. |
-| `-o`, `--output <file>` | Output file. `.jsonld` writes JSON-LD, `.jsonld.gz` gzip-compressed JSON-LD; other extensions are rejected. An existing file is replaced. Required. |
+| `-o`, `--output <file>` | Output file. `.jsonld` writes JSON-LD, `.jsonld.gz` gzip-compressed JSON-LD; other extensions are rejected. An existing file is replaced. Its folder is created if needed; whether the file can be written is checked before any input is read. Required. |
 | `-c`, `--compact` | Write JSON-LD in compacted form (with `@context`) instead of expanded form. Needs considerably more memory, see [Memory](#memory). |
 | `-q`, `--quiet` | Only print errors. |
 | `-v`, `--verbose` | Also print every parser warning, debug output and stack traces. |
@@ -31,12 +31,12 @@ Both folders are searched recursively, and ZIP archives inside them are read dir
 | --- | --- |
 | `0` | The dataset was written. |
 | `1` | The conversion failed, e.g. because of invalid input. Nothing was written. |
-| `2` | Usage error: missing or invalid options. |
+| `2` | Usage error: missing or invalid options, e.g. an output file that cannot be written. |
 
 ## Output file
 
-The file is written to a temporary file next to it and renamed at the end, so a failed run never
-leaves a half-written file behind. Both forms contain the same data:
+The file is written to a temporary file next to it and renamed at the end, so a failed or
+interrupted run (Ctrl+C, `docker stop`) never leaves a half-written file behind. Both forms contain the same data:
 
 | | Expanded (default) | Compacted (`--compact`) |
 | --- | --- | --- |

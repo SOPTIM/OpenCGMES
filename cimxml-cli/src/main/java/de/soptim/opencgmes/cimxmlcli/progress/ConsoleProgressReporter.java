@@ -42,6 +42,11 @@ public final class ConsoleProgressReporter implements ProgressListener {
   }
 
   @Override
+  public boolean showsWarningMessages() {
+    return verbosity == Verbosity.VERBOSE;
+  }
+
+  @Override
   public void schemaReadingStarted(Path folder) {
     print("Loading RDFS profiles from " + folder);
   }

@@ -18,18 +18,25 @@
 
 package de.soptim.opencgmes.cimxmlcli.source;
 
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import de.soptim.opencgmes.cimxmlcli.validation.Problem;
 import java.io.BufferedInputStream;
 import java.io.Closeable;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
+import java.nio.file.FileSystemLoopException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -40,8 +47,9 @@ import java.util.zip.ZipInputStream;
 /**
  * Iterates over the sources below a folder: walks it recursively and descends into ZIP archives
  * iteratively, using an explicit stack of open archives instead of recursion. Files are visited in
- * sorted order so that runs are reproducible. Archives that cannot be read are skipped and reported
- * by {@link #problems()} instead of aborting the iteration.
+ * sorted order so that runs are reproducible. Symbolic links are followed. Folders, files and
+ * archives that cannot be read are skipped and reported by {@link #problems()} instead of aborting
+ * the iteration. The metadata files that macOS adds ({@code __MACOSX/}, {@code ._*}) are ignored.
  */
 public final class FileTreeSourceIterator implements Iterator<CimSource>, Closeable {
 
@@ -61,17 +69,10 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
     this.extension = extension;
     this.maxZipDepth = maxZipDepth;
     // Sorted up front so every run sees the same order
-    try (var walk = Files.walk(root)) {
-      this.files =
-          walk.filter(Files::isRegularFile)
-              .filter(p -> isZip(fileName(p)) || accepts(fileName(p)))
-              .sorted()
-              .toList()
-              .iterator();
-    } catch (UncheckedIOException e) {
-      // Files.walk wraps I/O errors in unchecked exceptions
-      throw e.getCause();
-    }
+    final var found = new ArrayList<Path>();
+    Files.walkFileTree(
+        root, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new Collector(found));
+    this.files = found.stream().sorted().toList().iterator();
   }
 
   @Override
@@ -143,7 +144,14 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
     try {
       entry = zip.stream().getNextEntry();
     } catch (IOException | IllegalArgumentException e) {
-      problems.add(Problem.of(zip.path(), "cannot read ZIP archive: " + e.getMessage()));
+      problems.add(
+          new Problem(
+              zip.path(),
+              "cannot read ZIP archive: " + e.getMessage(),
+              e.getMessage() != null && e.getMessage().contains("bad entry name")
+                  ? "The archive has file names that are not UTF-8 encoded, e.g. from an older"
+                      + " Windows version; repack it with a current tool."
+                  : null));
       closeTop();
       return null;
     }
@@ -161,7 +169,7 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
       return null;
     }
     zip.hasEntries = true;
-    if (entry.isDirectory()) {
+    if (entry.isDirectory() || isMacOsMetadataEntry(entry.getName())) {
       return null;
     }
     final var path = zip.path() + ZIP_SEPARATOR + entry.getName();
@@ -193,6 +201,16 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
     return fileName.toLowerCase(Locale.ROOT).endsWith(extension);
   }
 
+  /** Resource forks and the {@code __MACOSX} folder that macOS adds to archives and copies. */
+  private static boolean isMacOsMetadata(String fileName) {
+    return fileName.startsWith("._") || "__MACOSX".equals(fileName);
+  }
+
+  private static boolean isMacOsMetadataEntry(String entryName) {
+    final var segments = entryName.split("/");
+    return Arrays.stream(segments).anyMatch(FileTreeSourceIterator::isMacOsMetadata);
+  }
+
   private static boolean isZip(String fileName) {
     return fileName.toLowerCase(Locale.ROOT).endsWith(ZIP_EXTENSION);
   }
@@ -204,7 +222,55 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
 
   private String displayPath(Path file) {
     final var relative = root.relativize(file);
+    if (relative.toString().isEmpty()) {
+      return root.toString();
+    }
     return relative.toString().replace(file.getFileSystem().getSeparator(), "/");
+  }
+
+  /** Collects the matching files and reports what cannot be read instead of aborting. */
+  private final class Collector extends SimpleFileVisitor<Path> {
+    private final List<Path> found;
+
+    Collector(List<Path> found) {
+      this.found = found;
+    }
+
+    @Override
+    public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+      return isMacOsMetadata(fileName(dir))
+          ? FileVisitResult.SKIP_SUBTREE
+          : FileVisitResult.CONTINUE;
+    }
+
+    @Override
+    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+      final var name = fileName(file);
+      if (isMacOsMetadata(name) || !(isZip(name) || accepts(name))) {
+        return FileVisitResult.CONTINUE;
+      }
+      if (attrs.isRegularFile()) {
+        found.add(file);
+      } else if (attrs.isSymbolicLink()) {
+        // Links are followed, so this one points nowhere
+        problems.add(
+            new Problem(
+                displayPath(file), "broken symbolic link; skipped", "Fix or remove the link."));
+      }
+      return FileVisitResult.CONTINUE;
+    }
+
+    @Override
+    public FileVisitResult visitFileFailed(Path file, IOException e) {
+      problems.add(
+          new Problem(
+              displayPath(file),
+              "cannot read: " + Exceptions.describe(e),
+              e instanceof FileSystemLoopException
+                  ? "Remove the symbolic link that points to one of its parent folders."
+                  : "Check the permissions or remove it from the folder."));
+      return FileVisitResult.CONTINUE;
+    }
   }
 
   /** An archive that is currently being read. */

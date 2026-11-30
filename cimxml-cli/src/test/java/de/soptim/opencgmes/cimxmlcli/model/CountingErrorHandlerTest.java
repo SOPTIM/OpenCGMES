@@ -20,6 +20,7 @@ package de.soptim.opencgmes.cimxmlcli.model;
 
 import static org.junit.Assert.assertEquals;
 
+import java.util.List;
 import java.util.Map;
 import org.apache.jena.riot.RiotException;
 import org.junit.Test;
@@ -55,6 +56,21 @@ public class CountingErrorHandlerTest {
 
     handler.reset();
     assertEquals(0, handler.summary().total());
+  }
+
+  @Test
+  public void keepsTheMessagesOnlyWhenAsked() {
+    final var counting = new CountingErrorHandler();
+    final var keeping = new CountingErrorHandler(true);
+    for (var handler : new CountingErrorHandler[] {counting, keeping}) {
+      handler.warning("CIM UUID without dashes: 'a' - converted.", 7, 3);
+    }
+
+    assertEquals(1, counting.summary().total());
+    assertEquals(List.of(), counting.summary().messages());
+    assertEquals(
+        List.of("[line: 7, col: 3] CIM UUID without dashes: 'a' - converted."),
+        keeping.summary().messages());
   }
 
   @Test(expected = RiotException.class)
