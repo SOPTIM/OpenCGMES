@@ -133,7 +133,7 @@ public final class Cimxml2JsonLdConverter {
     try {
       bytes = writer.write(dataset, target);
     } catch (IOException e) {
-      throw new IOException("cannot write " + target.path() + ": " + Exceptions.describe(e), e);
+      throw new IOException("cannot write " + target.path() + ": " + Exceptions.reason(e), e);
     }
     final var quads = dataset.getGraphs().stream().mapToLong(Graph::size).sum();
     progress.writingFinished(

@@ -347,8 +347,7 @@ public class Cimxml2JsonLdConverterTest {
                   Cimxml2JsonLdConverter.createDefault(false, ProgressListener.NONE)
                       .convert(rdfs, models, target));
 
-      assertTrue(e.getMessage(), e.getMessage().startsWith("cannot write " + target.path()));
-      assertTrue(e.getMessage(), e.getMessage().endsWith(": access denied"));
+      assertEquals("cannot write " + target.path() + ": access denied", e.getMessage());
     } finally {
       Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
     }
