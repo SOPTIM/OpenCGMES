@@ -21,6 +21,7 @@ package de.soptim.opencgmes.cimreader.query.service.query;
 import de.soptim.opencgmes.cimreader.core.loader.BaseGraphLoadStrategy;
 import de.soptim.opencgmes.cimreader.query.dataset.DatasetRepository;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.DatasetNotLoadedException;
+import de.soptim.opencgmes.cimreader.query.dataset.exception.NotAcceptableException;
 import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
 import de.soptim.opencgmes.cimxml.graph.DisjointMultiUnion;
 import java.io.ByteArrayOutputStream;
@@ -33,14 +34,17 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.jena.atlas.web.AcceptList;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
@@ -51,6 +55,7 @@ import org.apache.jena.query.QueryFactory;
 import org.apache.jena.query.QueryParseException;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
+import org.apache.jena.riot.WebContent;
 import org.apache.jena.riot.resultset.ResultSetLang;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
@@ -69,6 +74,13 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class QueryService implements QueryResultUseCase {
 
+  private static final Map<String, Lang> RESULT_SET_LANGS = languagesByContentType(
+      ResultSetLang.RS_JSON, ResultSetLang.RS_XML, ResultSetLang.RS_CSV,
+      ResultSetLang.RS_TSV, ResultSetLang.RS_Text);
+
+  private static final Map<String, Lang> GRAPH_LANGS = languagesByContentType(
+      Lang.TURTLE, Lang.RDFXML, Lang.NTRIPLES, Lang.JSONLD, Lang.RDFJSON, Lang.N3);
+
   private final DatasetRepository datasetRepository;
 
   @Value("${query.execution.timeout:30s}")
@@ -82,7 +94,8 @@ public class QueryService implements QueryResultUseCase {
   }
 
   @Override
-  public QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql)
+  public QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql,
+      String accept)
       throws DatasetNotLoadedException {
     requireNonBlank(tso, "tso");
     requireNonBlank(scenarioTime, "scenarioTime");
@@ -91,7 +104,7 @@ public class QueryService implements QueryResultUseCase {
 
     var fullDataset = datasetRepository.require();
     var scenarioDataset = buildScenarioDataset(fullDataset, tso, requestedTime);
-    return execute(query, scenarioDataset);
+    return execute(query, scenarioDataset, accept);
   }
 
   private static DatasetGraph buildScenarioDataset(
@@ -151,37 +164,39 @@ public class QueryService implements QueryResultUseCase {
         .map(GraphAtTime::graph);
   }
 
-  private QueryResult execute(Query query, DatasetGraph dataset) {
+  private QueryResult execute(Query query, DatasetGraph dataset, String accept) {
     limitResults(query);
+    var available = switch (query.queryType()) {
+      case SELECT, ASK -> RESULT_SET_LANGS;
+      case CONSTRUCT, DESCRIBE -> GRAPH_LANGS;
+      default -> throw new IllegalArgumentException("Unsupported query type: " + query.queryType());
+    };
+    var lang = negotiate(accept, available);
     try (QueryExec exec = QueryExec.dataset(dataset)
         .query(query)
         .set(ARQ.httpServiceAllowed, false)
         .timeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
         .build()) {
       var out = new ByteArrayOutputStream();
-      var jsonWriter = ResultsWriter.create().lang(ResultSetLang.RS_JSON).build();
-      var lang = switch (query.queryType()) {
-        case SELECT -> {
-          jsonWriter.write(out, exec.select());
-          yield ResultSetLang.RS_JSON;
-        }
-        case ASK -> {
-          jsonWriter.write(out, exec.ask());
-          yield ResultSetLang.RS_JSON;
-        }
-        case CONSTRUCT -> {
-          RDFDataMgr.write(out, exec.construct(), Lang.TURTLE);
-          yield Lang.TURTLE;
-        }
-        case DESCRIBE -> {
-          RDFDataMgr.write(out, exec.describe(), Lang.TURTLE);
-          yield Lang.TURTLE;
-        }
-        default ->
-            throw new IllegalArgumentException("Unsupported query type: " + query.queryType());
-      };
+      var resultsWriter = ResultsWriter.create().lang(lang).build();
+      switch (query.queryType()) {
+        case SELECT -> resultsWriter.write(out, exec.select());
+        case ASK -> resultsWriter.write(out, exec.ask());
+        case CONSTRUCT -> RDFDataMgr.write(out, exec.construct(), lang);
+        case DESCRIBE -> RDFDataMgr.write(out, exec.describe(), lang);
+      }
       return new QueryResult(out.toString(StandardCharsets.UTF_8), lang.getHeaderString());
     }
+  }
+
+  private static Lang negotiate(String accept, Map<String, Lang> available) {
+    var offer = AcceptList.create(available.keySet().toArray(String[]::new));
+    var requested = AcceptList.create(accept == null || accept.isBlank() ? "*/*" : accept);
+    var best = AcceptList.match(requested, offer);
+    if (best == null) {
+      throw new NotAcceptableException("Supported: " + available.keySet());
+    }
+    return available.get(best.getContentTypeStr());
   }
 
   private void limitResults(Query query) {
@@ -261,6 +276,14 @@ public class QueryService implements QueryResultUseCase {
     if (value == null || value.isEmpty()) {
       throw new IllegalArgumentException("Parameter '" + name + "' must not be blank");
     }
+  }
+
+  private static Map<String, Lang> languagesByContentType(Lang... languages) {
+    var map = new LinkedHashMap<String, Lang>();
+    for (Lang lang : languages) {
+      map.put(lang.getContentType().getContentTypeStr(), lang);
+    }
+    return Collections.unmodifiableMap(map);
   }
 
 }

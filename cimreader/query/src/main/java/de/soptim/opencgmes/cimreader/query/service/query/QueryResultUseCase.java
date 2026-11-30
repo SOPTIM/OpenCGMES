@@ -23,7 +23,8 @@ import java.util.Collection;
 
 public interface QueryResultUseCase {
 
-  QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql)
+  QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql,
+      String accept)
       throws DatasetNotLoadedException;
 
 }

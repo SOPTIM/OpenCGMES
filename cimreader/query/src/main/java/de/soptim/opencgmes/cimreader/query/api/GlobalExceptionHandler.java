@@ -23,6 +23,7 @@ import de.soptim.opencgmes.cimreader.query.dataset.exception.ConfigurationExcept
 import de.soptim.opencgmes.cimreader.query.dataset.exception.DatasetNotLoadedException;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.ImportInProgressException;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.NoContentException;
+import de.soptim.opencgmes.cimreader.query.dataset.exception.NotAcceptableException;
 import java.time.format.DateTimeParseException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.jena.query.QueryCancelledException;
@@ -68,6 +69,11 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(ConfigurationException.class)
   public ProblemDetail handleConfiguration(ConfigurationException e) {
     return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+  }
+
+  @ExceptionHandler(NotAcceptableException.class)
+  public ProblemDetail handleNotAcceptable(NotAcceptableException e) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_ACCEPTABLE, e.getMessage());
   }
 
   @ExceptionHandler(Exception.class)
