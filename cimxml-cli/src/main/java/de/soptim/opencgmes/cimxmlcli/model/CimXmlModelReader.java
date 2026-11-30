@@ -23,6 +23,7 @@ import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
 import de.soptim.opencgmes.cimxml.sparql.core.CimDatasetGraph;
 import de.soptim.opencgmes.cimxmlcli.source.CimSource;
 import de.soptim.opencgmes.cimxmlcli.source.SourceException;
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import de.soptim.opencgmes.cimxmlcli.validation.Problem;
 import java.io.IOException;
 import java.util.Set;
@@ -57,7 +58,9 @@ public final class CimXmlModelReader {
     final CimDatasetGraph dataset;
     try (var in = source.openStream()) {
       dataset = parser.parseCimModel(in);
-    } catch (IOException | RiotException | RuntimeIOException | IllegalArgumentException e) {
+    } catch (IOException e) {
+      throw new SourceException(Problem.of(path, "cannot read: " + Exceptions.reason(e)), e);
+    } catch (RiotException | RuntimeIOException | IllegalArgumentException e) {
       throw new SourceException(Problem.of(path, "cannot parse CIMXML: " + e.getMessage()), e);
     }
     // Only FullModels and DifferenceModels have a header

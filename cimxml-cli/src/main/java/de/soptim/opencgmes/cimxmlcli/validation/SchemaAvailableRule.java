@@ -109,6 +109,6 @@ public final class SchemaAvailableRule implements ValidationRule {
 
   /** Header and RDFS may state an IRI as resource or as literal. */
   private static String iri(Node node) {
-    return node.isLiteral() ? node.getLiteralLexicalForm() : node.toString();
+    return node.isLiteral() ? node.getLiteralLexicalForm() : node.getURI();
   }
 }

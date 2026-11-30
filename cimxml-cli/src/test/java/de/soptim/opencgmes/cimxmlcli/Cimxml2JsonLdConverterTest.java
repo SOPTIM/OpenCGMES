@@ -297,6 +297,21 @@ public class Cimxml2JsonLdConverterTest {
   }
 
   @Test
+  public void reportsUnreadableFilesWithTheReason() throws Exception {
+    final var tp = models.resolve("MINI_TP.xml");
+    Files.setPosixFilePermissions(tp, Set.of());
+    try {
+      Assume.assumeFalse("runs as root", Files.isReadable(tp));
+
+      final var problem = single(problems());
+      assertEquals("MINI_TP.xml", problem.location());
+      assertEquals("cannot read: access denied", problem.message());
+    } finally {
+      Files.setPosixFilePermissions(tp, PosixFilePermissions.fromString("rw-------"));
+    }
+  }
+
+  @Test
   public void reportsUnreadableFoldersAndKeepsChecking() throws Exception {
     final var hidden = Files.createDirectories(models.resolve("hidden"));
     Files.move(models.resolve("MINI_TP.xml"), hidden.resolve("MINI_TP.xml"));

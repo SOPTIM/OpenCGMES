@@ -23,6 +23,7 @@ import de.soptim.opencgmes.cimxml.parser.RdfXmlParser;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistry;
 import de.soptim.opencgmes.cimxmlcli.source.CimSource;
 import de.soptim.opencgmes.cimxmlcli.source.SourceException;
+import de.soptim.opencgmes.cimxmlcli.util.Exceptions;
 import de.soptim.opencgmes.cimxmlcli.validation.Problem;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -73,7 +74,9 @@ public final class CimXmlSchemaLoader {
               "not a CGMES RDFS profile: " + e.getMessage(),
               "Only put CGMES RDFS profile files into the schema folder."),
           e);
-    } catch (IOException | RiotException | RuntimeIOException e) {
+    } catch (IOException e) {
+      throw new SourceException(Problem.of(path, "cannot read: " + Exceptions.reason(e)), e);
+    } catch (RiotException | RuntimeIOException e) {
       throw new SourceException(Problem.of(path, "cannot parse RDFS: " + e.getMessage()), e);
     }
   }

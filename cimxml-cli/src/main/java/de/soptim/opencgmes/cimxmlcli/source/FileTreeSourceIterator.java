@@ -130,7 +130,7 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
             new OpenZip(
                 new ZipInputStream(new BufferedInputStream(Files.newInputStream(file))), path));
       } catch (IOException e) {
-        problems.add(Problem.of(path, "cannot open ZIP archive: " + e.getMessage()));
+        problems.add(Problem.of(path, "cannot open ZIP archive: " + Exceptions.reason(e)));
       }
     }
   }
@@ -238,7 +238,7 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
 
     @Override
     public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-      return isMacOsMetadata(fileName(dir))
+      return !dir.equals(root) && isMacOsMetadata(fileName(dir))
           ? FileVisitResult.SKIP_SUBTREE
           : FileVisitResult.CONTINUE;
     }
@@ -265,7 +265,7 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
       problems.add(
           new Problem(
               displayPath(file),
-              "cannot read: " + Exceptions.describe(e),
+              "cannot read: " + Exceptions.reason(e),
               e instanceof FileSystemLoopException
                   ? "Remove the symbolic link that points to one of its parent folders."
                   : "Check the permissions or remove it from the folder."));
