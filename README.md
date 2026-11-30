@@ -64,6 +64,11 @@ This project includes the [ENTSO-E Application Profiles Library](https://github.
 (v1.1.1) as a Git submodule under `cimxml/testing/application-profiles-library/` for testing purposes only.
 The Application Profiles Library is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
+The cimxml2jsonld tests also use the [ENTSO-E ReliCapGrid](https://github.com/entsoe/ReliCapGrid) test configuration
+as a Git submodule under `cimxml-cli/testing/entsoe/ReliCapGrid/`, for testing purposes only.
+ReliCapGrid is provided by ENTSO-E under the [Creative Commons Attribution-ShareAlike 4.0 International License](https://creativecommons.org/licenses/by-sa/4.0/);
+the intellectual property rights remain with ENTSO-E.
+
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE).

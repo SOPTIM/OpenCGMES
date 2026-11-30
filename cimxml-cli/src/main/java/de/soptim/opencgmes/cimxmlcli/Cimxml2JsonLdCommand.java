@@ -147,7 +147,7 @@ public final class Cimxml2JsonLdCommand implements Callable<Integer> {
     final var maxHeapMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
     return "cimxml2jsonld: not enough memory (maximum heap: "
         + maxHeapMb
-        + " MB). Increase it, e.g. CIMXML2JSONLD_OPTS=-Xmx8g"
+        + " MB). Increase it, e.g. CIMXML2JSONLD_OPTS=-Xmx8g or java -Xmx8g -jar ..."
         + (compact ? ", or omit --compact." : ".");
   }
 

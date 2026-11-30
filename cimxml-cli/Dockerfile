@@ -10,7 +10,7 @@
 #   docker build -f cimxml-cli/Dockerfile -t cimxml-cli .
 
 # ---- Stage 1: build the CLI fat JAR from source ----------------------------------------------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10-eclipse-temurin-21 AS build
 WORKDIR /src
 
 COPY pom.xml ./
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     cp cimxml-cli/target/cimxml-cli-*.jar /cli.jar
 
 # ---- Stage 2: slim runtime -------------------------------------------------------------------
-FROM eclipse-temurin:21.0.11_10-jre AS runtime
+FROM eclipse-temurin:25.0.5.1_2-jre AS runtime
 
 LABEL org.opencontainers.image.title="cimxml2jsonld" \
       org.opencontainers.image.description="Convert the CIMXML files of a CGMES IGM into a queryable JSON-LD dataset." \
