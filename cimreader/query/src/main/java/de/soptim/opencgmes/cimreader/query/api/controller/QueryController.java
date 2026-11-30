@@ -19,6 +19,7 @@
 package de.soptim.opencgmes.cimreader.query.api.controller;
 
 import de.soptim.opencgmes.cimreader.query.service.query.QueryResultUseCase;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -26,18 +27,21 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/query/{tso}/{scenarioTime}")
+@RequestMapping("/api/query/{scenarioTime}")
 public class QueryController {
 
   private final QueryResultUseCase queryResultUseCase;
 
   @PostMapping
   public ResponseEntity<String> getQueryResult(
-      @PathVariable String tso, @PathVariable String scenarioTime, @RequestBody String sparql) {
+      @RequestParam("tso") List<String> tso,
+      @PathVariable String scenarioTime,
+      @RequestBody String sparql) {
     var result = queryResultUseCase.getQueryResult(tso, scenarioTime, sparql);
     return ResponseEntity.ok()
         .contentType(MediaType.parseMediaType(result.mediaType()))

@@ -22,6 +22,7 @@ import de.soptim.opencgmes.cimreader.core.loader.BaseGraphLoadStrategy;
 import de.soptim.opencgmes.cimreader.query.dataset.DatasetRepository;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.DatasetNotLoadedException;
 import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
+import de.soptim.opencgmes.cimxml.graph.DisjointMultiUnion;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -31,6 +32,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -75,10 +77,12 @@ public class QueryService implements QueryResultUseCase {
   @Value("${query.execution.max-results:10000}")
   private long maxResults;
 
-  private record GraphAtTime(Node graph, Instant scenarioTime) {}
+  private record GraphAtTime(Node graph, Instant scenarioTime) {
+
+  }
 
   @Override
-  public QueryResult getQueryResult(String tso, String scenarioTime, String sparql)
+  public QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql)
       throws DatasetNotLoadedException {
     requireNonBlank(tso, "tso");
     requireNonBlank(scenarioTime, "scenarioTime");
@@ -91,33 +95,47 @@ public class QueryService implements QueryResultUseCase {
   }
 
   private static DatasetGraph buildScenarioDataset(
-      DatasetGraph fullDataset, String tso, Instant requestedTime) {
+      DatasetGraph fullDataset, Collection<String> tsoCollection, Instant requestedTime) {
     var header = fullDataset.getGraph(BaseGraphLoadStrategy.HEADER_GRAPH);
     var scenarioDataset = DatasetGraphFactory.createGeneral();
-    for (var graphs : findGraphsByProfile(header, tso).values()) {
-      findLatestGraphAt(header, graphs, requestedTime)
-          .ifPresent(graph -> scenarioDataset.addGraph(graph, fullDataset.getGraph(graph)));
-    }
+    findGraphsByProfile(header, tsoCollection).forEach(
+        (profile, graphs) -> scenarioDataset.addGraph(profile,
+            getUnionProfileGraph(header, graphs, requestedTime, fullDataset)));
     return scenarioDataset;
   }
 
-  private static Map<Node, List<Node>> findGraphsByProfile(Graph header, String tso) {
-    var tsoLiteral = NodeFactory.createLiteralString(tso);
-    var graphs = header
-        .find(Node.ANY, CimHeaderVocabulary.PREDICATE_MODELING_AUTHORITY_SET, tsoLiteral)
-        .mapWith(Triple::getSubject)
-        .toList();
-
-    Map<Node, List<Node>> graphsByProfile = new HashMap<>();
-    for (var graph : graphs) {
-      var profiles = header.find(graph, CimHeaderVocabulary.PREDICATE_PROFILE, Node.ANY)
-          .mapWith(Triple::getObject)
+  private static Map<Node, Map<String, List<Node>>> findGraphsByProfile(Graph header,
+      Collection<String> tsoCollection) {
+    Map<Node, Map<String, List<Node>>> graphsByTsoAndProfile = new HashMap<>();
+    for (var tso : tsoCollection) {
+      var tsoLiteral = NodeFactory.createLiteralString(tso);
+      var graphs = header
+          .find(Node.ANY, CimHeaderVocabulary.PREDICATE_MODELING_AUTHORITY_SET, tsoLiteral)
+          .mapWith(Triple::getSubject)
           .toList();
-      for (var profile : profiles) {
-        graphsByProfile.computeIfAbsent(profile, _ -> new ArrayList<>()).add(graph);
+
+      for (var graph : graphs) {
+        var profiles = header.find(graph, CimHeaderVocabulary.PREDICATE_PROFILE, Node.ANY)
+            .mapWith(Triple::getObject)
+            .mapWith(p -> p.isLiteral() ? NodeFactory.createURI(p.getLiteralLexicalForm()) : p)
+            .toList();
+        for (var profile : profiles) {
+          graphsByTsoAndProfile.computeIfAbsent(profile, _ -> new HashMap<>())
+              .computeIfAbsent(tso, _ -> new ArrayList<>()).add(graph);
+        }
       }
     }
-    return graphsByProfile;
+    return graphsByTsoAndProfile;
+  }
+
+  private static Graph getUnionProfileGraph(Graph header, Map<String, List<Node>> graphsByTso,
+      Instant requestedTime, DatasetGraph fullDataset) {
+    var disjointMultiUnion = new DisjointMultiUnion();
+    for (var tsoGraphs : graphsByTso.values()) {
+      findLatestGraphAt(header, tsoGraphs, requestedTime)
+          .ifPresent(graph -> disjointMultiUnion.addGraph(fullDataset.getGraph(graph)));
+    }
+    return disjointMultiUnion;
   }
 
   private static Optional<Node> findLatestGraphAt(
@@ -143,11 +161,24 @@ public class QueryService implements QueryResultUseCase {
       var out = new ByteArrayOutputStream();
       var jsonWriter = ResultsWriter.create().lang(ResultSetLang.RS_JSON).build();
       var lang = switch (query.queryType()) {
-        case SELECT -> { jsonWriter.write(out, exec.select()); yield ResultSetLang.RS_JSON; }
-        case ASK -> { jsonWriter.write(out, exec.ask()); yield ResultSetLang.RS_JSON; }
-        case CONSTRUCT -> { RDFDataMgr.write(out, exec.construct(), Lang.TURTLE); yield Lang.TURTLE; }
-        case DESCRIBE -> { RDFDataMgr.write(out, exec.describe(), Lang.TURTLE); yield Lang.TURTLE; }
-        default -> throw new IllegalArgumentException("Unsupported query type: " + query.queryType());
+        case SELECT -> {
+          jsonWriter.write(out, exec.select());
+          yield ResultSetLang.RS_JSON;
+        }
+        case ASK -> {
+          jsonWriter.write(out, exec.ask());
+          yield ResultSetLang.RS_JSON;
+        }
+        case CONSTRUCT -> {
+          RDFDataMgr.write(out, exec.construct(), Lang.TURTLE);
+          yield Lang.TURTLE;
+        }
+        case DESCRIBE -> {
+          RDFDataMgr.write(out, exec.describe(), Lang.TURTLE);
+          yield Lang.TURTLE;
+        }
+        default ->
+            throw new IllegalArgumentException("Unsupported query type: " + query.queryType());
       };
       return new QueryResult(out.toString(StandardCharsets.UTF_8), lang.getHeaderString());
     }
@@ -214,7 +245,8 @@ public class QueryService implements QueryResultUseCase {
     try {
       return Optional.of(parseTime(value.getLiteralLexicalForm()));
     } catch (DateTimeParseException e) {
-      log.warn("Ignoring graph {}: invalid scenarioTime '{}'", graph, value.getLiteralLexicalForm());
+      log.warn("Ignoring graph {}: invalid scenarioTime '{}'", graph,
+          value.getLiteralLexicalForm());
       return Optional.empty();
     }
   }
@@ -224,4 +256,11 @@ public class QueryService implements QueryResultUseCase {
       throw new IllegalArgumentException("Parameter '" + name + "' must not be blank");
     }
   }
+
+  private static void requireNonBlank(Collection<String> value, String name) {
+    if (value == null || value.isEmpty()) {
+      throw new IllegalArgumentException("Parameter '" + name + "' must not be blank");
+    }
+  }
+
 }

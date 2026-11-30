@@ -19,10 +19,11 @@
 package de.soptim.opencgmes.cimreader.query.service.query;
 
 import de.soptim.opencgmes.cimreader.query.dataset.exception.DatasetNotLoadedException;
+import java.util.Collection;
 
 public interface QueryResultUseCase {
 
-  QueryResult getQueryResult(String tso, String scenarioTime, String sparql)
+  QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql)
       throws DatasetNotLoadedException;
 
 }
