@@ -191,7 +191,7 @@ public class QueryService implements QueryResultUseCase {
 
   private static Lang negotiate(String accept, Map<String, Lang> available) {
     var offer = AcceptList.create(available.keySet().toArray(String[]::new));
-    var requested = AcceptList.create(accept == null || accept.isBlank() ? "*/*" : accept);
+    var requested = new AcceptList(accept == null || accept.isBlank() ? "*/*" : accept);
     var best = AcceptList.match(requested, offer);
     if (best == null) {
       throw new NotAcceptableException("Supported: " + available.keySet());
