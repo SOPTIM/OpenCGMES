@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # cimxml2jsonld
 
-`cimxml2jsonld` converts the CIMXML files of one CGMES IGM (independent grid model), together with
+`cimxml2jsonld` converts the CIMXML files of one CGMES IGM (individual grid model), together with
 the RDFS profiles they reference, into a single JSON-LD dataset. Loaded into a SPARQL store such as
 [Apache Jena Fuseki](https://jena.apache.org/documentation/fuseki2/), it lets you query grid models
 with SPARQL.

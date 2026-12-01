@@ -56,7 +56,7 @@ import picocli.CommandLine.Spec;
     sortOptions = false,
     usageHelpAutoWidth = true,
     description =
-        "Converts the CIMXML files of one CGMES IGM (independent grid model) into a queryable"
+        "Converts the CIMXML files of one CGMES IGM (individual grid model) into a queryable"
             + " JSON-LD dataset with the named graphs cgmes:schema:<keyword>,"
             + " cgmes:header:<keyword> and cgmes:model:<keyword>.%n",
     exitCodeListHeading = "%nExit codes:%n",
