@@ -22,6 +22,11 @@ import de.soptim.opencgmes.cimreader.core.exception.ImportException;
 
 public interface ImportXmlUseCase {
 
+  /**
+   * Imports CIM XML data into the system.
+   *
+   * @throws ImportException If an error occurs during the import process.
+   */
   void importCimXml() throws ImportException;
 
 }

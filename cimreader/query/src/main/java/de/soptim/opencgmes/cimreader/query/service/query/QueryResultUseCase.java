@@ -23,6 +23,16 @@ import java.util.Collection;
 
 public interface QueryResultUseCase {
 
+  /**
+   * Executes a SPARQL query against the current dataset and returns the result.
+   *
+   * @param tso          The TSO(s) to filter the query by.
+   * @param scenarioTime The scenario time to filter the query by.
+   * @param sparql       The SPARQL query to execute.
+   * @param accept       The desired response format (e.g., "application/sparql-results+json").
+   * @return The result of the SPARQL query.
+   * @throws DatasetNotLoadedException If no dataset is currently loaded.
+   */
   QueryResult getQueryResult(Collection<String> tso, String scenarioTime, String sparql,
       String accept)
       throws DatasetNotLoadedException;

@@ -1,7 +1,14 @@
 query:
   import:
+    # The strategy to use for loading the CIM data. Possible values are:
+    # - FIRST_GRAPH: Loads the first graph as full model and all subsequent graphs as delta models.
+    # - LAST_GRAPH: Loads the last graph as full model and all previous graphs as delta models.
+    # - MIDDLE_GRAPH: Loads the middle graph as full model and all other graphs as delta models.
+    # - RANDOM_GRAPH: Loads a random graph as full model and all other graphs as delta models.
     load-strategy: "FIRST_GRAPH"
-    path: "C:\\TestData"
+    # The path to the directory containing the CIM XML files to be imported.
+    path: "your/path/to/cim/xml/files"
   execution:
     timeout: 30s
+    # The maximum number of results to return for a query. Set to -1 for no limit.
     max-results: 10000

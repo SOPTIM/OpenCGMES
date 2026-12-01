@@ -55,7 +55,6 @@ import org.apache.jena.query.QueryFactory;
 import org.apache.jena.query.QueryParseException;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
-import org.apache.jena.riot.WebContent;
 import org.apache.jena.riot.resultset.ResultSetLang;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphFactory;
@@ -74,11 +73,11 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class QueryService implements QueryResultUseCase {
 
-  private static final Map<String, Lang> RESULT_SET_LANGS = languagesByContentType(
+  private static final Map<String, Lang> RESULT_SET_LANGUAGES = languagesByContentType(
       ResultSetLang.RS_JSON, ResultSetLang.RS_XML, ResultSetLang.RS_CSV,
       ResultSetLang.RS_TSV, ResultSetLang.RS_Text);
 
-  private static final Map<String, Lang> GRAPH_LANGS = languagesByContentType(
+  private static final Map<String, Lang> GRAPH_LANGUAGES = languagesByContentType(
       Lang.TURTLE, Lang.RDFXML, Lang.NTRIPLES, Lang.JSONLD, Lang.RDFJSON, Lang.N3);
 
   private final DatasetRepository datasetRepository;
@@ -90,7 +89,6 @@ public class QueryService implements QueryResultUseCase {
   private long maxResults;
 
   private record GraphAtTime(Node graph, Instant scenarioTime) {
-
   }
 
   @Override
@@ -167,8 +165,8 @@ public class QueryService implements QueryResultUseCase {
   private QueryResult execute(Query query, DatasetGraph dataset, String accept) {
     limitResults(query);
     var available = switch (query.queryType()) {
-      case SELECT, ASK -> RESULT_SET_LANGS;
-      case CONSTRUCT, DESCRIBE -> GRAPH_LANGS;
+      case SELECT, ASK -> RESULT_SET_LANGUAGES;
+      case CONSTRUCT, DESCRIBE -> GRAPH_LANGUAGES;
       default -> throw new IllegalArgumentException("Unsupported query type: " + query.queryType());
     };
     var lang = negotiate(accept, available);
@@ -200,6 +198,9 @@ public class QueryService implements QueryResultUseCase {
   }
 
   private void limitResults(Query query) {
+    if (maxResults < 0) {
+      return;
+    }
     if (!query.hasLimit() || query.getLimit() > maxResults) {
       query.setLimit(maxResults);
     }
