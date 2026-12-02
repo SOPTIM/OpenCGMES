@@ -8,7 +8,8 @@ Suite of tools for CGMES / CIM (IEC 61970) RDF - RDFS, SHACL and CIMXML
 
 📖 **Full documentation: <https://opencgmes.soptim.de>** — guides, API reference, and examples for
 [CIMXML](https://opencgmes.soptim.de/cimxml/overview),
-[CIMVocabCheck](https://opencgmes.soptim.de/cimvocabcheck/overview), and
+[CIMVocabCheck](https://opencgmes.soptim.de/cimvocabcheck/overview),
+[cimxml2jsonld](https://opencgmes.soptim.de/cimxml-cli/overview), and
 [CIMNotebook](https://opencgmes.soptim.de/cimnotebook/overview).
 
 ## Build
@@ -29,6 +30,12 @@ release workflows operate on the module poms directly.
 A Java library for parsing CIMXML files into RDF graphs using Apache Jena. 
 It supports both full models and difference models as defined in IEC 61970-552.
 see [CimXmlParser](cimxml/README.md)
+
+## cimxml2jsonld
+
+A command-line tool that converts the CIMXML files of one CGMES IGM, together with the RDFS
+profiles they reference, into a JSON-LD dataset that can be queried with SPARQL.
+see [cimxml2jsonld](cimxml-cli/README.md)
 
 ## CIMVocabCheck
 
@@ -56,6 +63,11 @@ see [QueryAndValidationUI](./QueryAndValidationUI/README.md)
 This project includes the [ENTSO-E Application Profiles Library](https://github.com/entsoe/application-profiles-library)
 (v1.1.1) as a Git submodule under `cimxml/testing/application-profiles-library/` for testing purposes only.
 The Application Profiles Library is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+The cimxml2jsonld tests also use the [ENTSO-E ReliCapGrid](https://github.com/entsoe/ReliCapGrid) test configuration
+as a Git submodule under `cimxml-cli/testing/entsoe/ReliCapGrid/`, for testing purposes only.
+ReliCapGrid is provided by ENTSO-E under the [Creative Commons Attribution-ShareAlike 4.0 International License](https://creativecommons.org/licenses/by-sa/4.0/);
+the intellectual property rights remain with ENTSO-E.
 
 ## License
 

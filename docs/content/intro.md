@@ -10,7 +10,7 @@ sidebar_position: 1
 SHACL constraints, and CIMXML model exchange. Apache 2.0 licensed, built on
 [Apache Jena](https://jena.apache.org/).
 
-OpenCGMES is three products that share a common foundation:
+OpenCGMES is four products that share a common foundation:
 
 - **[CIMXML](/cimxml/overview)** — a Java library that parses IEC 61970-552 CIMXML (full models
   and difference models) into Apache Jena RDF graphs.
@@ -18,6 +18,9 @@ OpenCGMES is three products that share a common foundation:
   RDFS / CIM profile schemas. It answers *"does this query or shapes graph make sense for the
   schema I'm working with?"* — **without executing anything and without needing RDF data**.
   Ships as a library, a CLI, and an LSP language server (**CIMLangServer**).
+- **[cimxml2jsonld](/cimxml-cli/overview)**: a CLI that converts the CIMXML files of one CGMES
+  IGM, together with their RDFS profiles, into a JSON-LD dataset that can be loaded into
+  Apache Jena Fuseki and queried with SPARQL.
 - **[CIMNotebook](/cimnotebook/overview)** — editor integrations (a **VS Code** extension and an
   **IntelliJ** plugin) that bring CIMVocabCheck's validation into the editor as you type.
 
@@ -31,8 +34,10 @@ graph TD
     LSP["CIMLangServer<br/>LSP 3.17 server"]
     VSC["CIMNotebook · VS Code"]
     IJ["CIMNotebook · IntelliJ"]
+    J2L["cimxml2jsonld<br/>CIMXML to JSON-LD dataset"]
 
     CIMXML --> CORE
+    CIMXML --> J2L
     CORE --> CLI
     CORE --> LSP
     LSP --> VSC
@@ -41,12 +46,13 @@ graph TD
     classDef lib fill:#009EE0,stroke:#14162B,color:#fff;
     classDef tool fill:#E74890,stroke:#14162B,color:#fff;
     class CIMXML,CORE lib;
-    class CLI,LSP,VSC,IJ tool;
+    class CLI,LSP,VSC,IJ,J2L tool;
 ```
 
 CIMXML provides the profile-aware RDF foundation. CIMVocabCheck's core builds a schema index
 from CIM/RDFS profiles and validates SPARQL and SHACL against it. The CLI and the
 CIMLangServer wrap that core; CIMNotebook fronts the language server inside editors.
+cimxml2jsonld uses CIMXML to turn a grid model into a dataset for a SPARQL endpoint.
 
 ## Who should read what
 
@@ -54,6 +60,7 @@ CIMLangServer wrap that core; CIMNotebook fronts the language server inside edit
 | ------------------------------------------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------- |
 | **Parsing or generating CIMXML** in Java               | [CIMXML overview](/cimxml/overview)                   | [Quick start](/cimxml/quick-start), [Library usage](/cimxml/library-usage) |
 | **Writing SPARQL / SHACL** for CGMES profiles          | [CIMVocabCheck overview](/cimvocabcheck/overview)     | [Configuration](/cimvocabcheck/configuration), [Validation checks](/cimvocabcheck/validation-checks) |
+| **Querying a grid model** with SPARQL in Fuseki       | [cimxml2jsonld overview](/cimxml-cli/overview)        | [Usage](/cimxml-cli/usage), [Input](/cimxml-cli/input)                 |
 | Validating queries/shapes **in Java unit tests**       | [Library & tests](/cimvocabcheck/library-and-tests)   | [API reference](/cimvocabcheck/api)                                    |
 | Adding validation **in CI**                            | [CLI](/cimvocabcheck/cli)                             | [Configuration](/cimvocabcheck/configuration), [Endpoints](/cimvocabcheck/endpoints) |
 | Working **in an editor** (VS Code / IntelliJ)          | [CIMNotebook overview](/cimnotebook/overview)         | [VS Code](/cimnotebook/vscode), [IntelliJ](/cimnotebook/intellij)     |
