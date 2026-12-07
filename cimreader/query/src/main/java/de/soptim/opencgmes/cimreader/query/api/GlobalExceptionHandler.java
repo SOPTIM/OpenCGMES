@@ -80,7 +80,7 @@ public class GlobalExceptionHandler {
   public ProblemDetail handleUnexpected(Exception e) {
     log.error("Unexpected error", e);
     return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
-        "Internal server error");
+        "Internal server error: " + e.getMessage());
   }
 
 }

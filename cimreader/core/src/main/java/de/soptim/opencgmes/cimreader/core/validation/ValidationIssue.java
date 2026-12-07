@@ -18,8 +18,16 @@
 
 package de.soptim.opencgmes.cimreader.core.validation;
 
+/**
+ * Represents an issue encountered during the validation of CIM data.
+ */
 public interface ValidationIssue {
 
+  /**
+   * Returns a descriptive message about the validation issue.
+   *
+   * @return A string describing the validation issue.
+   */
   String getMessage();
 
 }

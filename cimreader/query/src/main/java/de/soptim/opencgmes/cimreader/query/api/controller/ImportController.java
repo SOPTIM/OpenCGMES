@@ -21,6 +21,7 @@ package de.soptim.opencgmes.cimreader.query.api.controller;
 import de.soptim.opencgmes.cimreader.core.exception.ImportException;
 import de.soptim.opencgmes.cimreader.query.service.imports.ImportXmlUseCase;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,7 +36,7 @@ public class ImportController {
   @PostMapping
   public String importCimXml() throws ImportException {
     importXMLUseCase.importCimXml();
-    return "Import successful";
+    return ResponseEntity.ok().body("Import successful").toString();
   }
 
 }

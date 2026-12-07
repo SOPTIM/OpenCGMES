@@ -25,6 +25,7 @@ import de.soptim.opencgmes.cimreader.core.loader.LastGraphLoadStrategy;
 import de.soptim.opencgmes.cimreader.core.loader.LoadStrategy;
 import de.soptim.opencgmes.cimreader.core.loader.MiddleGraphLoadStrategy;
 import de.soptim.opencgmes.cimreader.core.loader.RandomGraphLoadStrategy;
+import de.soptim.opencgmes.cimreader.query.config.Configuration;
 import de.soptim.opencgmes.cimreader.query.dataset.DatasetRepository;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.ConfigurationException;
 import de.soptim.opencgmes.cimreader.query.dataset.exception.ImportInProgressException;
@@ -42,7 +43,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -53,16 +53,13 @@ public class ImportService implements ImportXmlUseCase {
   private static final DateTimeFormatter RUN_DIR_FORMAT =
       DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
   private static final String PROCESSING = "processing";
-  private static final String DONE = "done";
   private static final String FAILED = "failed";
 
+  private final Configuration config;
   private final DatasetRepository datasetRepository;
   private final ReentrantLock importLock = new ReentrantLock();
 
-  @Value("${query.import.path}")
-  private Path basePath;
-  @Value("${query.import.load-strategy}")
-  private LoadStrategyType loadStrategyType;
+
 
   @Override
   public void importCimXml() throws ImportException {
@@ -77,27 +74,27 @@ public class ImportService implements ImportXmlUseCase {
   }
 
   private void runImport() throws ImportException {
-    if (!Files.isDirectory(basePath)) {
-      throw new ConfigurationException("The provided path is not a directory: " + basePath);
+    if (!Files.isDirectory(config.basePath)) {
+      throw new ConfigurationException("The provided path is not a directory: " + config.basePath);
     }
-    var files = listFiles(basePath);
+    var files = listFiles(config.basePath);
     if (files.isEmpty()) {
-      throw new NoContentException("No files found in the import directory: " + basePath);
+      throw new NoContentException("No files found in the import directory: " + config.basePath);
     }
 
     var runId = LocalDateTime.now().format(RUN_DIR_FORMAT);
     Path processingDir;
     try {
-      processingDir = createRunDir(basePath.resolve(PROCESSING), runId);
+      processingDir = createRunDir(config.basePath.resolve(PROCESSING), runId);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
 
     try {
       var stagedFiles = moveAllTo(files, processingDir);
-      var dataset = new CimImporter().importCim(stagedFiles, loadStrategyType.create());
-      moveDir(processingDir, basePath.resolve(DONE), runId);
-      datasetRepository.publish(dataset);
+      var dataset = new CimImporter().importCim(stagedFiles, config.loadStrategyType.create());
+      moveDir(processingDir, config.basePath);
+      datasetRepository.setDataset(dataset);
       log.info("Import {} finished: {} file(s) loaded", runId, stagedFiles.size());
     } catch (IOException e) {
       moveToFailed(processingDir, runId, e);
@@ -130,15 +127,25 @@ public class ImportService implements ImportXmlUseCase {
     return moved;
   }
 
-  private static void moveDir(Path dir, Path targetParent, String runId) throws IOException {
+  private static void moveDir(Path dir, Path targetParent) throws IOException {
+    try (var stream = Files.list(dir)) {
+      for (var file : stream.toList()) {
+        Files.move(file, targetParent.resolve(file.getFileName()),
+            StandardCopyOption.ATOMIC_MOVE);
+      }
+    }
+    Files.delete(dir);
+  }
+
+  private static void moveDirRunId(Path dir, Path targetParent, String runId) throws IOException {
     Files.createDirectories(targetParent);
     Files.move(dir, targetParent.resolve(runId), StandardCopyOption.ATOMIC_MOVE);
   }
 
   private void moveToFailed(Path processingDir, String runId, Exception cause) {
     try {
-      moveDir(processingDir, basePath.resolve(FAILED), runId);
-      log.warn("Import {} failed, files moved to {}", runId, basePath.resolve(FAILED), cause);
+      moveDirRunId(processingDir, config.basePath.resolve(FAILED), runId);
+      log.warn("Import {} failed, files moved to {}", runId, config.basePath.resolve(FAILED), cause);
     } catch (IOException e) {
       cause.addSuppressed(e);
       log.error("Import {} failed and files could not be moved to {}", runId, FAILED, e);

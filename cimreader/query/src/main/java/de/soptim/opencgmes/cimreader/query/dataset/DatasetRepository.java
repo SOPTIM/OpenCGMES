@@ -22,9 +22,9 @@ import de.soptim.opencgmes.cimreader.query.dataset.exception.DatasetNotLoadedExc
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.jena.sparql.core.DatasetGraph;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Repository;
 
-@Component
+@Repository
 public class DatasetRepository {
 
   private final AtomicReference<DatasetGraph> current = new AtomicReference<>();
@@ -33,7 +33,7 @@ public class DatasetRepository {
     return Optional.ofNullable(current.get());
   }
 
-  public DatasetGraph require() throws DatasetNotLoadedException {
+  public DatasetGraph requireAndGetDataset() throws DatasetNotLoadedException {
     var dataset = current.get();
     if (dataset == null) {
       throw new DatasetNotLoadedException("No dataset loaded");
@@ -41,7 +41,7 @@ public class DatasetRepository {
     return dataset;
   }
 
-  public void publish(DatasetGraph dataset) {
+  public void setDataset(DatasetGraph dataset) {
     current.set(dataset);
   }
 

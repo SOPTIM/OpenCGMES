@@ -19,13 +19,14 @@
 package de.soptim.opencgmes.cimreader.core.validation;
 
 import de.soptim.opencgmes.cimreader.core.source.ModelSource;
+import de.soptim.opencgmes.cimxml.graph.CimModelHeader;
 import java.util.List;
 
 public class CyclicDependencyIssue implements ValidationIssue {
 
-  private final List<ModelSource> cycle;
+  private final List<CimModelHeader> cycle;
 
-  public CyclicDependencyIssue(List<ModelSource> cycle) {
+  public CyclicDependencyIssue(List<CimModelHeader> cycle) {
     this.cycle = cycle;
   }
 
@@ -34,7 +35,7 @@ public class CyclicDependencyIssue implements ValidationIssue {
     StringBuilder builder = new StringBuilder();
     builder.append("Found cyclic supersedes dependencies: ");
     for (var source : cycle) {
-      builder.append("- ").append(source.header().getModel());
+      builder.append("- ").append(source.getModel());
     }
     return builder.toString();
   }

@@ -25,8 +25,18 @@ import org.apache.jena.graph.Graph;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.sparql.core.DatasetGraph;
 
+/**
+ * Defines a strategy for loading model sources into a Jena DatasetGraph.
+ */
 public interface LoadStrategy {
 
-  DatasetGraph load(List<List<ModelSource>> headerSources) throws IOException;
+  /**
+   * Loads the given model sources into a Jena DatasetGraph.
+   *
+   * @param modelSources A list of lists of ModelSource objects to be loaded.
+   * @return A DatasetGraph containing the loaded data.
+   * @throws IOException If an I/O error occurs during loading.
+   */
+  DatasetGraph load(List<List<ModelSource>> modelSources) throws IOException;
 
 }

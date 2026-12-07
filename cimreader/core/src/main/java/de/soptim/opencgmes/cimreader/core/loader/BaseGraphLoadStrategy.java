@@ -19,17 +19,19 @@
 package de.soptim.opencgmes.cimreader.core.loader;
 
 import de.soptim.opencgmes.cimreader.core.source.ModelSource;
-import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
 import de.soptim.opencgmes.cimxml.graph.FastDeltaGraph;
 import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
 import de.soptim.opencgmes.cimxml.sparql.core.CimDatasetGraph;
 import de.soptim.opencgmes.cimxml.sparql.core.LinkedCimDatasetGraph;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.GraphUtil;
 import org.apache.jena.graph.Node;
@@ -45,78 +47,83 @@ public abstract class BaseGraphLoadStrategy implements LoadStrategy {
 
   public static final Node HEADER_GRAPH = NodeFactory.createURI("urn:opencgmes:headers");
 
-  @Override
-  public DatasetGraph load(List<List<ModelSource>> headerSources) throws IOException {
-    CimXmlParser parser = new CimXmlParser();
-    Map<Node, Graph> cache = new HashMap<>();
-    Map<Node, ModelSource> byModelId = buildByModelIdMap(headerSources);
-    var headerGraph = GraphFactory.createDefaultGraph();
+  private record LoadContext(CimXmlParser parser, Map<Node, Graph> cache,
+                             Map<Node, ModelSource> sourceByModelId, DatasetGraph dataset,
+                             Graph headerGraph) {
+  }
 
+  @Override
+  public DatasetGraph load(List<List<ModelSource>> modelSources) throws IOException {
     var dataset = new LinkedCimDatasetGraph();
-    for (var sources : headerSources) {
+    var ctx = new LoadContext(new CimXmlParser(), new HashMap<>(),
+        buildByModelIdMap(modelSources), dataset, GraphFactory.createDefaultGraph());
+    for (var sources : modelSources) {
       if (!sources.isEmpty()) {
         var referenceIndex = selectReferenceIndex(sources);
+        var evictions = computeEvictions(ctx, sources, referenceIndex);
         var referenceSource = sources.get(referenceIndex);
-        var referenceGraph = toFullGraph(parse(referenceSource, parser), byModelId, cache, parser);
+        var referenceGraph = resolveFullGraph(ctx, referenceSource);
         dataset.addGraph(referenceSource.header().getModel(), referenceGraph);
-        addHeader(headerGraph, referenceSource);
+        addHeader(ctx.headerGraph(), referenceSource);
+        var step = 0;
+        evict(ctx, evictions, step++);
         var currentReferenceGraph = referenceGraph;
         for (int i = referenceIndex - 1; i >= 0; i--) {
-          currentReferenceGraph = addGraph(parser, cache, byModelId, dataset, sources,
-              currentReferenceGraph, i, headerGraph);
+          currentReferenceGraph = addGraph(ctx, sources.get(i), currentReferenceGraph);
+          evict(ctx, evictions, step++);
         }
         currentReferenceGraph = referenceGraph;
         for (int i = referenceIndex + 1; i < sources.size(); i++) {
-          currentReferenceGraph = addGraph(parser, cache, byModelId, dataset, sources,
-              currentReferenceGraph, i, headerGraph);
+          currentReferenceGraph = addGraph(ctx, sources.get(i), currentReferenceGraph);
+          evict(ctx, evictions, step++);
         }
+        ctx.cache.clear();
       }
     }
-    dataset.addGraph(HEADER_GRAPH, headerGraph);
+    if (!dataset.isEmpty()) {
+      dataset.addGraph(HEADER_GRAPH, ctx.headerGraph());
+    }
     return dataset;
   }
 
-  private Graph addGraph(CimXmlParser parser, Map<Node, Graph> cache,
-      Map<Node, ModelSource> byModelId, DatasetGraph dataset, List<ModelSource> sources,
-      Graph currentReferenceGraph, int i, Graph headerGraph) throws IOException {
-    var source = sources.get(i);
-    var cached = cache.get(source.header().getModel());
-    var graph = cached == null ? toFullGraph(parse(source, parser), byModelId, cache, parser)
-        : cached;
+  private Graph addGraph(LoadContext ctx, ModelSource source, Graph currentReferenceGraph)
+      throws IOException {
+    var graph = resolveFullGraph(ctx, source);
     var deltaGraph = buildDeltaGraph(currentReferenceGraph, graph);
+    // If the delta graph is too large, we store the current graph as a full graph and set the graph as reference.
+    // Otherwise, we store the delta graph.
     if (deltaGraph.isEmpty()) {
-      dataset.addGraph(source.header().getModel(), graph);
+      ctx.dataset().addGraph(source.header().getModel(), graph);
       currentReferenceGraph = graph;
     } else {
-      dataset.addGraph(source.header().getModel(), deltaGraph.get());
+      ctx.dataset().addGraph(source.header().getModel(), deltaGraph.get());
     }
-    addHeader(headerGraph, source);
+    addHeader(ctx.headerGraph(), source);
     return currentReferenceGraph;
   }
 
-  private Graph toFullGraph(CimDatasetGraph datasetGraph, Map<Node, ModelSource> byModelId,
-      Map<Node, Graph> cache, CimXmlParser parser)
-      throws IOException {
-    var cached = cache.get(datasetGraph.getModelHeader().getModel());
+  private Graph resolveFullGraph(LoadContext ctx, ModelSource source) throws IOException {
+    var cached = ctx.cache().get(source.header().getModel());
+    return cached != null ? cached : toFullGraph(ctx, parse(source, ctx.parser()));
+  }
+
+  private Graph toFullGraph(LoadContext ctx, CimDatasetGraph datasetGraph) throws IOException {
+    var model = datasetGraph.getModelHeader().getModel();
+    var cached = ctx.cache().get(model);
     if (cached != null) {
       return cached;
     }
     if (datasetGraph.isFullModel()) {
-      cache.put(datasetGraph.getModelHeader().getModel(), datasetGraph.getBody());
+      ctx.cache().put(model, datasetGraph.getBody());
       return datasetGraph.getBody();
     }
     var predecessorSource = datasetGraph.getModelHeader().getSupersedes().stream()
-        .map(byModelId::get)
+        .map(ctx.sourceByModelId()::get)
         .filter(Objects::nonNull)
         .findFirst()
-        .orElseThrow(() -> new IllegalStateException(
-            "No predecessor found for " + datasetGraph.getModelHeader().getModel()));
-    cached = cache.get(predecessorSource.header().getModel());
-    var predecessorGraph =
-        cached == null ? toFullGraph(parse(predecessorSource, parser), byModelId, cache, parser)
-            : cached;
-    var graph = differenceModelToFullModel(datasetGraph, predecessorGraph);
-    cache.put(datasetGraph.getModelHeader().getModel(), graph);
+        .orElseThrow(() -> new IllegalStateException("No predecessor found for " + model));
+    var graph = differenceModelToFullModel(datasetGraph, resolveFullGraph(ctx, predecessorSource));
+    ctx.cache().put(model, graph);
     return graph;
   }
 
@@ -135,10 +142,11 @@ public abstract class BaseGraphLoadStrategy implements LoadStrategy {
   }
 
   private Map<Node, ModelSource> buildByModelIdMap(List<List<ModelSource>> modelSources) {
-    Map<Node, ModelSource> byModelId = new HashMap<>();
-    modelSources.stream().flatMap(List::stream)
-        .forEach(hs -> byModelId.put(hs.header().getModel(), hs));
-    return byModelId;
+    return modelSources.stream()
+        .flatMap(List::stream)
+        .collect(Collectors.toMap(
+            hs -> hs.header().getModel(),
+            Function.identity()));
   }
 
   private Optional<FastDeltaGraph> buildDeltaGraph(Graph baseGraph, Graph differenceGraph) {
@@ -154,6 +162,7 @@ public abstract class BaseGraphLoadStrategy implements LoadStrategy {
         deletions.add(triple);
       }
     });
+    // If the number of additions and deletions is above the threshold, we return an empty optional to indicate that a full graph should be stored instead of a delta graph.
     if (additions.size() + deletions.size() >= baseGraph.size() * DELTA_THRESHOLD) {
       return Optional.empty();
     }
@@ -161,19 +170,39 @@ public abstract class BaseGraphLoadStrategy implements LoadStrategy {
   }
 
   private void addHeader(Graph headerGraph, ModelSource source) {
-    var header = source.header();
-    var model = header.getModel();
-    if (header.getModelingAuthoritySet() != null) {
-      headerGraph.add(model, CimHeaderVocabulary.PREDICATE_MODELING_AUTHORITY_SET,
-          header.getModelingAuthoritySet());
-    }
-    if (header.getScenarioTime() != null) {
-      headerGraph.add(model, CimHeaderVocabulary.PREDICATE_SCENARIO_TIME,
-          header.getScenarioTime());
-    }
-    if (header.getProfiles() != null) {
-      header.getProfiles().forEach(
-          profile -> headerGraph.add(model, CimHeaderVocabulary.PREDICATE_PROFILE, profile));
-    }
+    GraphUtil.addInto(headerGraph, source.header());
   }
+
+  private List<List<Node>> computeEvictions(LoadContext ctx, List<ModelSource> sources,
+      int referenceIndex) {
+    var order = new ArrayList<Integer>(sources.size());
+    order.add(referenceIndex);
+    for (int i = referenceIndex - 1; i >= 0; i--) {
+      order.add(i);
+    }
+    for (int i = referenceIndex + 1; i < sources.size(); i++) {
+      order.add(i);
+    }
+    var lastUse = new HashMap<Node, Integer>();
+    for (int step = 0; step < order.size(); step++) {
+      var header = sources.get(order.get(step)).header();
+      lastUse.merge(header.getModel(), step, Math::max);
+      for (var predecessor : header.getSupersedes()) {
+        if (ctx.sourceByModelId().containsKey(predecessor)) {
+          lastUse.merge(predecessor, step, Math::max);
+        }
+      }
+    }
+    var evictions = new ArrayList<List<Node>>(order.size());
+    for (int i = 0; i < order.size(); i++) {
+      evictions.add(new ArrayList<>());
+    }
+    lastUse.forEach((model, step) -> evictions.get(step).add(model));
+    return evictions;
+  }
+
+  private void evict(LoadContext ctx, List<List<Node>> evictions, int step) {
+    evictions.get(step).forEach(ctx.cache()::remove);
+  }
+
 }

@@ -35,23 +35,23 @@ public class CimValidator {
   public void validateHeader(CimModelHeader header) {
     if (!header.isFullModel() && !header.isDifferenceModel()) {
       issues.add(new MissingHeaderFieldIssue(header, "model"));
-    } else {
-      if (header.getVersion() == null) {
-        issues.add(new MissingHeaderFieldIssue(header, "version"));
-      }
-      if (header.getModelingAuthoritySet() == null) {
-        issues.add(new MissingHeaderFieldIssue(header, "modelingAuthoritySet"));
-      }
-      if (header.getProfiles() == null || header.getProfiles().isEmpty()) {
-        issues.add(new MissingHeaderFieldIssue(header, "profiles"));
-      }
-      if (header.getScenarioTime() == null) {
-        issues.add(new MissingHeaderFieldIssue(header, "scenarioTime"));
-      }
-      if (header.isDifferenceModel() && (header.getSupersedes() == null || header.getSupersedes()
-          .isEmpty())) {
-        issues.add(new MissingHeaderFieldIssue(header, "supersedes"));
-      }
+      return;
+    }
+    if (header.getVersion() == null) {
+      issues.add(new MissingHeaderFieldIssue(header, "version"));
+    }
+    if (header.getModelingAuthoritySet() == null) {
+      issues.add(new MissingHeaderFieldIssue(header, "modelingAuthoritySet"));
+    }
+    if (header.getProfiles() == null || header.getProfiles().isEmpty()) {
+      issues.add(new MissingHeaderFieldIssue(header, "profiles"));
+    }
+    if (header.getScenarioTime() == null) {
+      issues.add(new MissingHeaderFieldIssue(header, "scenarioTime"));
+    }
+    if (header.isDifferenceModel() && (header.getSupersedes() == null || header.getSupersedes()
+        .isEmpty())) {
+      issues.add(new MissingHeaderFieldIssue(header, "supersedes"));
     }
   }
 
@@ -72,14 +72,14 @@ public class CimValidator {
   }
 
   public void validateCycles(Collection<ModelSource> sources) {
-    Map<Node, ModelSource> byModelId = new HashMap<>();
-    sources.forEach(source -> byModelId.put(source.header().getModel(), source));
+    Map<Node, ModelSource> sourceByModelId = new HashMap<>();
+    sources.forEach(source -> sourceByModelId.put(source.header().getModel(), source));
     Map<ModelSource, DFSColor> colours = new HashMap<>();
     Map<ModelSource, ModelSource> previous = new HashMap<>();
     sources.forEach(source -> colours.put(source, DFSColor.WHITE));
     for (var source : sources) {
       if (colours.get(source).equals(DFSColor.WHITE)) {
-        visitDFS(source, byModelId, colours, previous);
+        visitDFS(source, sourceByModelId, colours, previous);
       }
     }
   }
@@ -102,12 +102,12 @@ public class CimValidator {
         visitDFS(supersededSource, byModelId, colours, previous);
       }
       if (colours.get(supersededSource).equals(DFSColor.GRAY)) {
-        List<ModelSource> cycle = new ArrayList<>();
+        List<CimModelHeader> cycle = new ArrayList<>();
         ModelSource current = source;
-        cycle.add(current);
+        cycle.add(current.header());
         while (!current.equals(supersededSource) && previous.containsKey(current)) {
           current = previous.get(current);
-          cycle.add(current);
+          cycle.add(current.header());
         }
         Collections.reverse(cycle);
         issues.add(new CyclicDependencyIssue(cycle));

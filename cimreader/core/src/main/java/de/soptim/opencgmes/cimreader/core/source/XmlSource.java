@@ -21,8 +21,17 @@ package de.soptim.opencgmes.cimreader.core.source;
 import java.io.IOException;
 import java.io.InputStream;
 
+/**
+ * Represents a source of XML data.
+ */
 public interface XmlSource {
 
+  /**
+   * Opens the XML source and returns an InputStream to read its content.
+   *
+   * @return An InputStream to read the XML content.
+   * @throws IOException If an I/O error occurs while opening the source.
+   */
   InputStream open() throws IOException;
 
 }
