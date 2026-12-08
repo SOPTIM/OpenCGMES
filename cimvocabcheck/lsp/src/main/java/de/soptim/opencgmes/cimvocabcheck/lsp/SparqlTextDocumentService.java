@@ -360,7 +360,8 @@ final class SparqlTextDocumentService implements TextDocumentService {
    * <ol>
    *   <li>the document's own {@code # [endpoint=...]} directives;
    *   <li>for notebook cells, the {@link NotebookDefaults notebook default} the client set;
-   *   <li>for notebook cells, the {@code "cimnotebook"} connection marked {@code "default": true}.
+   *   <li>for notebook cells, the {@code "cimnotebook"} connection marked {@code "default": true} —
+   *       unless it declares {@code "schema": "workspace"}, which keeps the workspace schema.
    * </ol>
    *
    * <p>Returns an empty list when none applies — the document then uses its workspace schema. Only
@@ -378,7 +379,9 @@ final class SparqlTextDocumentService implements TextDocumentService {
     }
     NotebookConnection defaultConnection =
         NotebookConfigLoader.forDirectory(documentDir(uri)).config().defaultConnection();
-    return defaultConnection != null && defaultConnection.url() != null
+    return defaultConnection != null
+            && defaultConnection.url() != null
+            && !defaultConnection.usesWorkspaceSchema()
         ? List.of(defaultConnection.url())
         : List.of();
   }

@@ -38,6 +38,10 @@ import com.google.gson.annotations.SerializedName;
  * @param authType {@code "basic"} when the endpoint needs credentials, else {@code null}/"none".
  * @param isDefault whether cells without a directive use this connection ({@code "default"} in
  *     JSON).
+ * @param schema where cells running against this connection take their validation schema from:
+ *     {@code "endpoint"} (or {@code null}, the default) loads it from {@code url}; {@code
+ *     "workspace"} uses the workspace schema of {@code opencgmes.jsonc} instead — for endpoints
+ *     that serve instance data only and host no RDFS profiles.
  */
 public record NotebookConnection(
     String name,
@@ -45,4 +49,14 @@ public record NotebookConnection(
     String updateUrl,
     String shaclUrl,
     String authType,
-    @JsonProperty("default") @SerializedName("default") boolean isDefault) {}
+    @JsonProperty("default") @SerializedName("default") boolean isDefault,
+    String schema) {
+
+  /** The {@code schema} value that selects the workspace schema. */
+  public static final String SCHEMA_WORKSPACE = "workspace";
+
+  /** Whether cells running against this connection validate against the workspace schema. */
+  public boolean usesWorkspaceSchema() {
+    return SCHEMA_WORKSPACE.equals(schema);
+  }
+}

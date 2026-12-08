@@ -176,6 +176,63 @@ public class NotebookDefaultEndpointTest {
   }
 
   @Test
+  public void defaultConnectionWithWorkspaceSchemaValidatesAgainstTheWorkspaceSchema()
+      throws Exception {
+    Path dir = tmp.getRoot().toPath();
+    Files.writeString(dir.resolve("schema.rdf"), SCHEMA_RDF);
+    // A data-only endpoint: its URL must never be asked for a schema.
+    String url = "http://localhost:9/sparql?model=igm1";
+    Files.writeString(
+        dir.resolve("opencgmes.jsonc"),
+        """
+        { "cimvocabcheck": { "schemas": ["schema.rdf"] },
+          "cimnotebook": { "connections": [
+            { "name": "igm-data", "url": "%s", "default": true, "schema": "workspace" }
+        ] } }
+        """
+            .formatted(url));
+    startServer();
+
+    String cell = cellUri(dir.resolve("analysis.cimnb.md"), "c1");
+    open(cell, CELL_WITH_UNKNOWN_CLASS);
+
+    awaitTrue(
+        "the unknown class must be reported from the workspace schema",
+        () -> diagnosticsMention(cell, "NoSuchClass"));
+    assertFalse(
+        "a workspace-schema connection must not load a schema from its endpoint: " + messages,
+        messages.stream().anyMatch(m -> m.getMessage().contains(url)));
+  }
+
+  @Test
+  public void connectionDirectiveWithWorkspaceSchemaValidatesAgainstTheWorkspaceSchema()
+      throws Exception {
+    Path dir = tmp.getRoot().toPath();
+    Files.writeString(dir.resolve("schema.rdf"), SCHEMA_RDF);
+    String url = "http://localhost:9/sparql?model=igm1";
+    Files.writeString(
+        dir.resolve("opencgmes.jsonc"),
+        """
+        { "cimvocabcheck": { "schemas": ["schema.rdf"] },
+          "cimnotebook": { "connections": [
+            { "name": "igm-data", "url": "%s", "schema": "workspace" }
+        ] } }
+        """
+            .formatted(url));
+    startServer();
+
+    String cell = cellUri(dir.resolve("analysis.cimnb.md"), "c1");
+    open(cell, "# [endpoint=igm-data]\n" + CELL_WITH_UNKNOWN_CLASS);
+
+    awaitTrue(
+        "the unknown class must be reported from the workspace schema",
+        () -> diagnosticsMention(cell, "NoSuchClass"));
+    assertFalse(
+        "a workspace-schema connection must not load a schema from its endpoint: " + messages,
+        messages.stream().anyMatch(m -> m.getMessage().contains(url)));
+  }
+
+  @Test
   public void plainFilesIgnoreTheNotebookFallbacks() throws Exception {
     Path dir = tmp.getRoot().toPath();
     String url = "http://localhost:9/none/query";

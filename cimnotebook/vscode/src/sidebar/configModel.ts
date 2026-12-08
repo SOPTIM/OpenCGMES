@@ -40,6 +40,12 @@ export interface ConnectionModel {
     authType?: "none" | "basic";
     default?: boolean;
     /**
+     * Where cells running against this connection take their validation schema from:
+     * `"endpoint"` (the default when absent) or `"workspace"` (the config's own schemas —
+     * for data-only endpoints that host no RDFS profiles).
+     */
+    schema?: "endpoint" | "workspace";
+    /**
      * The entry's index in the raw `connections` JSON array, assigned by {@link parseConfigModel}
      * and used by {@link applyConfigModel} to edit that entry in place. Not necessarily the
      * position in {@link ConfigModel.connections}: the raw array can hold entries the lenient
@@ -198,6 +204,7 @@ function editableFields(connection: ConnectionModel) {
         shaclUrl: normalized.shaclUrl,
         authType: normalized.authType,
         default: normalized.default,
+        schema: normalized.schema,
     };
 }
 
@@ -218,6 +225,9 @@ function normalizeConnection(connection: ConnectionModel): ConnectionModel {
     }
     if (connection.default === true) {
         normalized.default = true;
+    }
+    if (connection.schema === "workspace") {
+        normalized.schema = "workspace";
     }
     return normalized;
 }
@@ -265,6 +275,7 @@ function asConnections(value: unknown): ConnectionModel[] | undefined {
             shaclUrl: asString(obj["shaclUrl"]),
             authType: obj["authType"] === "basic" ? "basic" : undefined,
             default: obj["default"] === true ? true : undefined,
+            schema: obj["schema"] === "workspace" ? "workspace" : undefined,
             rawIndex,
         });
     });

@@ -58,6 +58,15 @@ describe("connection label/description/icon/contextValue", () => {
         assert.equal(connectionIcon(c), "star-full");
         assert.equal(connectionContextValue(c), "connection basic default");
     });
+
+    it("data-only connection validating against the workspace schema", () => {
+        const c = {
+            name: "igm-data",
+            url: "http://h/sparql?model=igm1",
+            schema: "workspace" as const,
+        };
+        assert.equal(connectionDescription(c), "http://h/sparql?model=igm1 · workspace schema");
+    });
 });
 
 describe("validateConnectionName", () => {
