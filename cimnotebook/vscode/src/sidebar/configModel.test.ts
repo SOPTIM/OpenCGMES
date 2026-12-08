@@ -52,6 +52,7 @@ describe("parseConfigModel", () => {
                 shaclUrl: undefined,
                 authType: undefined,
                 default: true,
+                schema: undefined,
                 rawIndex: 0,
             },
         ]);
@@ -117,9 +118,30 @@ describe("applyConfigModel", () => {
                 shaclUrl: undefined,
                 authType: "basic",
                 default: undefined,
+                schema: undefined,
                 rawIndex: 0,
             },
         ]);
+    });
+
+    it("writes, reads back, and clears a connection's workspace schema source", () => {
+        const model = parseConfigModel(CONFIG);
+        model.connections = [{ ...model.connections![0], schema: "workspace" }];
+
+        const withSchema = applyConfigModel(CONFIG, model);
+
+        assert.ok(withSchema.includes('"schema": "workspace"'));
+        assert.equal(parseConfigModel(withSchema).connections![0].schema, "workspace");
+
+        const cleared = parseConfigModel(withSchema);
+        cleared.connections = [{ ...cleared.connections![0], schema: undefined }];
+        assert.ok(!applyConfigModel(withSchema, cleared).includes('"schema"'));
+    });
+
+    it("reads an explicit endpoint schema source as the default", () => {
+        const text = `{ "cimnotebook": { "connections": [
+            { "name": "a", "url": "http://h/query", "schema": "endpoint" } ] } }`;
+        assert.equal(parseConfigModel(text).connections![0].schema, undefined);
     });
 
     // A config the sidebar's form model cannot fully represent: comments between and inside

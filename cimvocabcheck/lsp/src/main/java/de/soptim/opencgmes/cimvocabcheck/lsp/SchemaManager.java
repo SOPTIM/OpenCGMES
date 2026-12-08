@@ -266,9 +266,14 @@ final class SchemaManager {
         // Notebook cells may name a connection from the "cimnotebook" config section instead of a
         // URL or file. Resolving it here keeps validation and execution agreeing on what the
         // directive means: the schema loads from the connection's endpoint.
+        // A connection declaring "schema": "workspace" serves data only, so it has no schema to
+        // offer and the cell keeps its workspace schema.
         NotebookConnection connection =
             NotebookConfigLoader.forDirectory(docDir).config().byName(endpoint);
-        return connection != null && connection.url() != null && isRemote(connection.url())
+        return connection != null
+                && !connection.usesWorkspaceSchema()
+                && connection.url() != null
+                && isRemote(connection.url())
             ? SchemaSource.remote(connection.url())
             : null;
       }

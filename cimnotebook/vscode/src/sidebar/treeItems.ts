@@ -41,6 +41,9 @@ export function connectionDescription(connection: ConnectionModel): string {
     if (connection.authType === "basic") {
         parts.push("· basic auth");
     }
+    if (connection.schema === "workspace") {
+        parts.push("· workspace schema");
+    }
     if (connection.default) {
         parts.push("· default");
     }

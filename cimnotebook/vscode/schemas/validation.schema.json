@@ -42,6 +42,12 @@
                             "default": {
                                 "type": "boolean",
                                 "description": "Cells without a # [endpoint=...] directive run against this connection."
+                            },
+                            "schema": {
+                                "type": "string",
+                                "enum": ["endpoint", "workspace"],
+                                "default": "endpoint",
+                                "description": "Where cells running against this connection take their validation schema from. \"endpoint\" (default) loads the RDFS profiles from \"url\"; \"workspace\" uses the schemas configured in this file — for data-only endpoints that host no schema graphs."
                             }
                         }
                     }

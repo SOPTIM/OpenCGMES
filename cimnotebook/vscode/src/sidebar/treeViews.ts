@@ -405,6 +405,17 @@ async function runConnectionWizard(
         return undefined;
     }
 
+    const schemaOptions =
+        prefill?.schema === "workspace"
+            ? [SCHEMA_FROM_WORKSPACE, SCHEMA_FROM_ENDPOINT]
+            : [SCHEMA_FROM_ENDPOINT, SCHEMA_FROM_WORKSPACE];
+    const schemaPick = await vscode.window.showQuickPick(schemaOptions, {
+        title: "Validate cells against",
+    });
+    if (schemaPick === undefined) {
+        return undefined;
+    }
+
     const defaultOptions = prefill?.default ? ["Yes", "No"] : ["No", "Yes"];
     const defaultPick = await vscode.window.showQuickPick(defaultOptions, {
         title: "Set as the workspace default connection?",
@@ -420,8 +431,12 @@ async function runConnectionWizard(
         shaclUrl: shaclUrl.trim() || undefined,
         authType: authPick === "Basic auth" ? "basic" : undefined,
         default: defaultPick === "Yes" ? true : undefined,
+        schema: schemaPick === SCHEMA_FROM_WORKSPACE ? "workspace" : undefined,
     };
 }
+
+const SCHEMA_FROM_ENDPOINT = "Schema loaded from the endpoint";
+const SCHEMA_FROM_WORKSPACE = "Workspace schema (data-only endpoint)";
 
 /**
  * The clicked row's position in the (possibly changed) list: its render-time index when
