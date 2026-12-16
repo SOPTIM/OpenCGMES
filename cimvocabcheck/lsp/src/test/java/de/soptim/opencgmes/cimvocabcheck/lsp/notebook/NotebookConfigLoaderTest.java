@@ -84,7 +84,29 @@ public class NotebookConfigLoaderTest {
 
     NotebookConnection prod = config.byName("prod");
     assertTrue(!prod.isDefault());
+    assertTrue("schema defaults to the endpoint", !prod.usesWorkspaceSchema());
     assertNull(config.byName("nope"));
+  }
+
+  @Test
+  public void readsTheSchemaSourceOfAConnection() throws IOException {
+    Path dir = tmp.getRoot().toPath();
+    Files.writeString(
+        dir.resolve("opencgmes.jsonc"),
+        """
+        { "cimnotebook": { "connections": [
+            { "name": "igm-data", "url": "http://localhost:8080/sparql?model=igm1",
+              "schema": "workspace" },
+            { "name": "fuseki", "url": "http://localhost:3030/ds/query", "schema": "endpoint" },
+        ] } }
+        """);
+
+    NotebookConfig config = NotebookConfigLoader.forDirectory(dir).config();
+
+    NotebookConnection igmData = config.byName("igm-data");
+    assertEquals("http://localhost:8080/sparql?model=igm1", igmData.url());
+    assertTrue(igmData.usesWorkspaceSchema());
+    assertTrue(!config.byName("fuseki").usesWorkspaceSchema());
   }
 
   @Test

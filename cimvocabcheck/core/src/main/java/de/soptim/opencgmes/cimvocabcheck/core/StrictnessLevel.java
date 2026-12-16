@@ -126,7 +126,10 @@ public enum StrictnessLevel {
           UNKNOWN_PROPERTY,
           UNKNOWN_VOCABULARY_TERM,
           INVALID_CARDINALITY,
-          INVALID_VALUE_RANGE ->
+          INVALID_CONSTRAINT_PARAMETER,
+          INVALID_VALUE_RANGE,
+          UNREADABLE_INPUT,
+          ENGINE_FAILURE ->
           true;
       default -> false;
     };

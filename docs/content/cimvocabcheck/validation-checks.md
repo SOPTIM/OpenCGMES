@@ -13,8 +13,14 @@ This is the **canonical catalogue** of the diagnostic codes CIMVocabCheck emits.
 Each finding carries a **severity** (`ERROR`, `WARN`, `INFO`), a **code**, a human-readable
 **message**, and — where resolvable — a **line/column** and the offending **term**. How severities
 map to pass/fail is controlled by [`strictness`](/cimvocabcheck/configuration#strictness); the
-severity of an individual code can be overridden (or the code switched off) with
-[`rules`](/cimvocabcheck/configuration#rules).
+severity of an individual check can be overridden (or the check switched off) with
+[`rules`](/cimvocabcheck/configuration#rules). The two [input failures](#input-failures) are the
+exception: they say an input was not validated at all, and no setting changes that.
+
+The codes are a published contract: new ones are only ever added, never renamed or repurposed, and
+they are enumerated in the machine-readable [report contract](/cimvocabcheck/report-contract).
+Automation should switch on the code and ignore codes it does not recognise — never match on the
+message text, which changes freely between releases.
 
 ## All codes at a glance
 
@@ -24,6 +30,7 @@ severity of an individual code can be overridden (or the code switched off) with
 | `UNKNOWN_CLASS` | ERROR | Existence | Class IRI not found in the selected profiles |
 | `UNKNOWN_PROPERTY` | ERROR | Existence | Property IRI not found in the selected profiles |
 | `UNKNOWN_VOCABULARY_TERM` | ERROR | Existence | Typo in a closed standard vocabulary (`rdf`/`rdfs`/`owl`/`sh`) |
+| `NON_STANDARD_HEADER_TERM` | WARN | Existence | One of the non-standard `rdf:Statements*` terms of the IEC 61970-552 header, which never occur in data |
 | `GRAPH_NOT_CONFIGURED` | WARN | Scope | `GRAPH <g>` used but `<g>` has no mapped profiles (named-graph scope only) |
 | `UNSUPPORTED_DYNAMIC_PROPERTY` | WARN | Scope | Variable predicate / type-object that cannot be statically resolved |
 | `PROPERTY_NOT_ALLOWED_FOR_CLASS` | ERROR | Semantic | Subject's type is not a subclass of any `rdfs:domain` of the property |
@@ -35,11 +42,15 @@ severity of an individual code can be overridden (or the code switched off) with
 | `NODE_KIND_INCOMPATIBLE_WITH_RANGE` | WARN | SHACL | `sh:nodeKind` conflicts with the property's `rdfs:range` |
 | `DATATYPE_INCOMPATIBLE_WITH_RANGE` | WARN | SHACL | `sh:datatype` used on an object property (range is a class) |
 | `CLASS_INCOMPATIBLE_WITH_RANGE` | WARN | SHACL | `sh:class` used on a datatype property (range is a literal type) |
-| `INVALID_CARDINALITY` | ERROR | SHACL | `sh:minCount` exceeds `sh:maxCount` on the same property shape |
-| `INVALID_VALUE_RANGE` | ERROR | SHACL | A value-range constraint is self-contradictory — a lower bound (`sh:minInclusive`/`sh:minExclusive`) exceeds an upper bound (`sh:maxInclusive`/`sh:maxExclusive`) |
+| `INVALID_CARDINALITY` | ERROR | SHACL | A count constraint is self-contradictory — `sh:minCount` exceeds `sh:maxCount`, or `sh:qualifiedMinCount` exceeds `sh:qualifiedMaxCount` or the shape's `sh:maxCount` |
+| `INVALID_CONSTRAINT_PARAMETER` | ERROR | SHACL | A constraint parameter is ill-formed — a count or length that is negative or not an `xsd:integer` literal, or an `sh:qualifiedValueShape` without `sh:qualifiedMinCount` or `sh:qualifiedMaxCount` |
+| `INVALID_VALUE_RANGE` | ERROR | SHACL | A value-range constraint is self-contradictory — a lower bound (`sh:minInclusive`/`sh:minExclusive`) exceeds an upper bound (`sh:maxInclusive`/`sh:maxExclusive`), or `sh:minLength` exceeds `sh:maxLength` |
 | `CARDINALITY_INCOMPATIBLE_WITH_MULTIPLICITY` | WARN | SHACL | `sh:minCount`/`sh:maxCount` cannot be satisfied given the property's declared CIM `cims:multiplicity` |
 | `PROJECTED_VARIABLE_UNBOUND` | WARN | Variables | A `SELECT`/`DESCRIBE`/`CONSTRUCT`-template variable appears nowhere in the query body |
 | `UNUSED_VARIABLE` | WARN | Variables | A variable bound in a triple pattern, `BIND`, or `VALUES` is never used anywhere else |
+
+Plus the two [input failures](#input-failures), `UNREADABLE_INPUT` and `ENGINE_FAILURE`, which are
+not checks.
 
 :::note The "exists in another profile" hint
 When a class or property does not exist in the *selected* profiles but **does** exist in another
@@ -67,14 +78,25 @@ fire regardless of how completely the schema annotates semantics:
 - `UNKNOWN_TERM_IN_EXPRESSION` (WARN) — a constant IRI used in a `FILTER`, `VALUES`, or `BIND`
   expression that is unknown to every schema index (class, property, and enumeration member). It is
   a warning, not an error, because such a constant can legitimately be an instance IRI the schema
-  does not track. Curated CGMES header terms (`rdf:Statements`, …) and open-namespace terms are
-  accepted.
+  does not track. Open-namespace terms are accepted.
+- `NON_STANDARD_HEADER_TERM` (WARN) — see below.
 
-**Header extension terms.** The IEC 61970-552 / 600-2 model header coins a handful of terms
-directly under the closed `rdf:` namespace (`rdf:Statements`, `rdf:Statements.subject`,
-`rdf:Statements.predicate`, `rdf:Statements.object`). These are recognised as a curated header
-vocabulary, so their use in `sh:path`, `sh:in`, and expressions is accepted rather than flagged as a
-closed-namespace typo.
+**Non-standard header terms.** The IEC 61970-552 / 600-2 model header RDFS defines four terms
+directly in the closed `rdf:` namespace: `rdf:Statements`, `rdf:Statements.subject`,
+`rdf:Statements.predicate` and `rdf:Statements.object`. They are not RDF terms. The UML-to-RDFS
+generator produced them because it could not use the standard reification terms. They also never
+occur in instance data: CIMXML difference models carry plain triples inside
+`rdf:parseType="Statements"` containers (see [Difference models](/cimxml/difference-models)), so a
+query pattern or shape path that names one can never match.
+
+Each use is reported as `NON_STANDARD_HEADER_TERM`: in SPARQL once per term, in SHACL once per term
+and shape, wherever it appears (`sh:path`, `sh:in`, `sh:class`, …). Deactivated shapes are skipped.
+It is a separate warning rather than an `UNKNOWN_VOCABULARY_TERM` typo, because the official ENTSO-E
+header shapes use these terms on purpose. To validate those shapes unchanged without the warning,
+switch it off with [`rules`](/cimvocabcheck/configuration#rules):
+`"rules": { "NON_STANDARD_HEADER_TERM": "off" }`. A misspelling such as `rdf:Statements.subjekt` is
+still an `UNKNOWN_VOCABULARY_TERM`. The genuine W3C reification terms (`rdf:Statement`,
+`rdf:subject`, `rdf:predicate`, `rdf:object`) are ordinary RDF terms and are not reported.
 
 **Enumeration members.** CGMES enumeration values — individuals typed by an enumeration class, e.g.
 `cim:WindGenUnitKind.offshore` — are indexed as a distinct kind of term. Used correctly in object
@@ -188,7 +210,14 @@ for the full breakdown). On every property shape (any blank node with `sh:path`)
   datatype (or vice versa).
 - `DATATYPE_INCOMPATIBLE_WITH_RANGE` — `sh:datatype` on a property whose range is a class.
 - `CLASS_INCOMPATIBLE_WITH_RANGE` — `sh:class` on a property whose range is a literal datatype.
-- `INVALID_CARDINALITY` — `sh:minCount` exceeds `sh:maxCount`.
+- `INVALID_CARDINALITY` — `sh:minCount` exceeds `sh:maxCount`, or `sh:qualifiedMinCount` exceeds
+  `sh:qualifiedMaxCount` or `sh:maxCount`. The values that conform to the qualified shape are a subset
+  of all values, so they can never outnumber the overall upper bound.
+- `INVALID_CONSTRAINT_PARAMETER` — `sh:minCount`, `sh:maxCount`, `sh:qualifiedMinCount`,
+  `sh:qualifiedMaxCount`, `sh:minLength` or `sh:maxLength` is negative or not an `xsd:integer`
+  literal (e.g. `"1"` or `1.0`), or an `sh:qualifiedValueShape` has neither qualified count (at
+  least one is mandatory). An ill-formed value is reported only here, never also as a
+  contradiction. These are checked on node shapes as well as property shapes.
 - `CARDINALITY_INCOMPATIBLE_WITH_MULTIPLICITY` (WARN) — the shape's `sh:minCount`/`sh:maxCount`
   cannot be satisfied given the property's declared CIM `cims:multiplicity`: a `sh:minCount` above
   the schema's upper bound, or a `sh:maxCount` below its lower bound. A shape that is merely
@@ -210,11 +239,13 @@ Beyond the range checks, several value-level SHACL constraints are validated:
 - **Value ranges** — `sh:minInclusive` / `sh:minExclusive` / `sh:maxInclusive` / `sh:maxExclusive`
   are checked for a self-contradiction: a lower bound above an upper bound (and, when either bound is
   exclusive, a lower bound *equal* to an upper bound, which admits no value) → `INVALID_VALUE_RANGE`.
+- **String lengths** — `sh:minLength` above `sh:maxLength` admits no string → `INVALID_VALUE_RANGE`.
+  Equal bounds are fine (exactly that length).
 
 ### Target and property-reference constraints
 
 Predicates whose value names a CIM **property** by IRI are existence-checked, reporting
-`UNKNOWN_PROPERTY` for an unknown term (the common `rdf:type` and other standard/header terms are
+`UNKNOWN_PROPERTY` for an unknown term (the common `rdf:type` and other standard terms are
 accepted):
 
 - **`sh:targetSubjectsOf`** / **`sh:targetObjectsOf`** — the target property must exist.
@@ -239,6 +270,31 @@ closed-namespace *typo* in class position (e.g. `sh:Fooo`) or in a `sh:path` (e.
 is still reported, as `UNKNOWN_VOCABULARY_TERM`. Embedded SPARQL (`sh:sparql`, `sh:target`,
 `sh:validator`, `sh:rule`) is extracted and validated with the full SPARQL check set; its findings
 are mapped back to positions in the Turtle source.
+
+## Input failures
+
+Every code above is a finding **about an input's content**. These two say instead that **an input
+was not validated at all**, so the CLI reported nothing about its content:
+
+| Code | Triggers when |
+| --- | --- |
+| `UNREADABLE_INPUT` | An input file could not be read: it is missing or unreadable, or its name cannot be encoded on this platform |
+| `ENGINE_FAILURE` | CIMVocabCheck failed while validating the input. That is a bug in the tool, not in the input; stderr names the file and carries the stack trace to report |
+
+They behave differently from the checks:
+
+- **They are always `ERROR`**, so the input is invalid and the run exits `1`. A file that was never
+  checked must not pass a CI gate. [`strictness`](/cimvocabcheck/configuration#strictness) does not
+  change that, `permissive` included.
+- **They cannot be configured.** Naming one in [`rules`](/cimvocabcheck/configuration#rules) is a
+  configuration error, not a silent no-op.
+- **They are the only finding that input gets.** It has no position and no term.
+- **The rest of the batch is unaffected.** Every other input is still validated and reported,
+  which matters when one call validates a whole project, as the language bindings do.
+
+They appear in every report format like any other finding, so they show up in GitLab Code Quality
+and GitHub code scanning too. Automation that only needs to know whether an input was validated can
+check for these two codes.
 
 ## See also
 

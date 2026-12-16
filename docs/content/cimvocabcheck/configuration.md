@@ -168,7 +168,7 @@ Controls which findings are reported and how their severities are mapped:
 
 | Level | Behaviour |
 | --- | --- |
-| `permissive` | Structural errors only (`SYNTAX_ERROR`, `UNKNOWN_CLASS`, `UNKNOWN_PROPERTY`, `UNKNOWN_VOCABULARY_TERM`, `INVALID_CARDINALITY`, `INVALID_VALUE_RANGE`); semantic checks and hints suppressed |
+| `permissive` | Structural errors only (`SYNTAX_ERROR`, `UNKNOWN_CLASS`, `UNKNOWN_PROPERTY`, `UNKNOWN_VOCABULARY_TERM`, `INVALID_CARDINALITY`, `INVALID_CONSTRAINT_PARAMETER`, `INVALID_VALUE_RANGE`); semantic checks and hints suppressed |
 | `default` | All findings as-is (errors are errors, warnings are warnings) |
 | `strict` | Warnings promoted to errors — recommended for CI |
 | `pedantic` | Warnings **and** infos/hints promoted to errors |
@@ -207,7 +207,9 @@ override usable in CI — a hint you deliberately turned down to `info` would ot
 the build under `pedantic`, and a check you pinned to `error` would vanish under `permissive`.
 
 An unknown code or severity is a configuration error: the CLI reports it and exits, and the
-language server logs a warning and ignores the whole `rules` block.
+language server logs a warning and ignores the whole `rules` block. The same goes for the two
+[input failures](/cimvocabcheck/validation-checks#input-failures), `UNREADABLE_INPUT` and
+`ENGINE_FAILURE`: they report an input that was not validated, which always fails.
 
 ### `namedGraphs`
 

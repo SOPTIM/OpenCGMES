@@ -56,6 +56,7 @@
     <modules>
         <module>cimxml</module>
         <module>cimvocabcheck</module>
+        <module>cimxml-cli</module>
     </modules>
 
     <properties>
@@ -63,7 +64,7 @@
 
         <!-- Supply-chain tooling (SBOM + license compliance) -->
         <ver.plugin.cyclonedx>2.9.3</ver.plugin.cyclonedx>
-        <ver.plugin.license>2.7.1</ver.plugin.license>
+        <ver.plugin.license>2.9.0</ver.plugin.license>
 
         <!-- Source license-header enforcement (mycila) -->
         <ver.plugin.license-header>5.1.2</ver.plugin.license-header>
@@ -85,7 +86,7 @@
         Running them from the root reactor lets the inter-module SNAPSHOT deps
         (cimvocabcheck-core -> cimxml) resolve from the reactor without a prior install,
         and produces a single aggregate view of everything the CIMVocabCheck toolchain
-        ships (cimxml + cimvocabcheck-core/cli/lsp and all of their transitive deps).
+        ships (cimxml + cimvocabcheck-core/cli/lsp + cimxml-cli and all of their transitive deps).
     -->
     <build>
         <plugins>
@@ -138,9 +139,7 @@
                     <outputFormat>json</outputFormat>
                     <outputName>bom</outputName>
                     <outputDirectory>${sbom.outputDirectory}</outputDirectory>
-                    <!-- Deterministic serial number + tool metadata for drift checking.
-                         (The metadata timestamp is normalised away by generate-sbom.sh.) -->
-                    <outputReproducible>true</outputReproducible>
+                    <outputTimestamp>1980-01-01T00:00:02Z</outputTimestamp>
                     <includeBomSerialNumber>true</includeBomSerialNumber>
                     <!-- Only what is actually shipped: compile + runtime, no test deps. -->
                     <includeCompileScope>true</includeCompileScope>

@@ -31,6 +31,13 @@ public enum SparqlValidationCode {
    * vocabulary does not define — almost always a typo (e.g. {@code rdf:typ}).
    */
   UNKNOWN_VOCABULARY_TERM,
+  /**
+   * A non-standard term the IEC 61970-552 header RDFS coins under the {@code rdf:} namespace (e.g.
+   * {@code rdf:Statements.subject}). Difference models carry plain triples inside {@code
+   * rdf:parseType="Statements"} containers, so no instance data uses these terms and a pattern or
+   * path naming one never matches. Reported as a warning, not as a vocabulary typo.
+   */
+  NON_STANDARD_HEADER_TERM,
   /** A named graph is used by the query but no profiles were configured for it. */
   GRAPH_NOT_CONFIGURED,
   /** A variable predicate / class is used and cannot be validated statically. */
@@ -55,8 +62,19 @@ public enum SparqlValidationCode {
    * property).
    */
   CLASS_INCOMPATIBLE_WITH_RANGE,
-  /** {@code sh:minCount} exceeds {@code sh:maxCount} on a property shape. */
+  /**
+   * A count constraint is self-contradictory — {@code sh:minCount} exceeds {@code sh:maxCount}, or
+   * {@code sh:qualifiedMinCount} exceeds {@code sh:qualifiedMaxCount} or the shape's {@code
+   * sh:maxCount} — so the shape can never be satisfied.
+   */
   INVALID_CARDINALITY,
+  /**
+   * A SHACL constraint parameter is ill-formed — a count or length that is negative (e.g. {@code
+   * sh:minCount -1}) or not an {@code xsd:integer} literal (e.g. {@code sh:maxCount 1.0}), or an
+   * {@code sh:qualifiedValueShape} without {@code sh:qualifiedMinCount} or {@code
+   * sh:qualifiedMaxCount}.
+   */
+  INVALID_CONSTRAINT_PARAMETER,
   /**
    * Object IRI of a property whose {@code rdfs:range} is an enumeration is not one of that
    * enumeration's members — almost always a typo (e.g. {@code cim:WindGenUnitKind.offshroe}).
@@ -64,7 +82,8 @@ public enum SparqlValidationCode {
   INVALID_ENUM_VALUE,
   /**
    * A value-range constraint is self-contradictory — e.g. {@code sh:minInclusive} exceeds {@code
-   * sh:maxInclusive} — so the property shape can never be satisfied.
+   * sh:maxInclusive}, or {@code sh:minLength} exceeds {@code sh:maxLength} — so the shape can never
+   * be satisfied.
    */
   INVALID_VALUE_RANGE,
   /**
@@ -97,5 +116,27 @@ public enum SparqlValidationCode {
    * A variable bound in a triple pattern, {@code BIND} or {@code VALUES} that is never projected,
    * filtered on, ordered/grouped by, or otherwise reused — a typo or a leftover from a query edit.
    */
-  UNUSED_VARIABLE
+  UNUSED_VARIABLE,
+  /**
+   * An input could not be read at all — it does not exist, is not readable, or its name cannot be
+   * represented in the platform's file name encoding. Reported against that input alone, so one bad
+   * path does not cost the rest of a batch its results. An {@linkplain #isInputFailure() input
+   * failure}.
+   */
+  UNREADABLE_INPUT,
+  /**
+   * The engine failed while validating an input — a bug in CIMVocabCheck, not a problem in the
+   * input. Reported against that input alone, like {@link #UNREADABLE_INPUT}, so the rest of a
+   * batch still gets its results. An {@linkplain #isInputFailure() input failure}.
+   */
+  ENGINE_FAILURE;
+
+  /**
+   * Whether this code says an input was <em>not validated</em>, rather than something about its
+   * content. Such a finding is always an error and is exempt from {@code rules} and strictness: an
+   * input that was never checked must not pass a gate because a severity setting hides it.
+   */
+  public boolean isInputFailure() {
+    return this == UNREADABLE_INPUT || this == ENGINE_FAILURE;
+  }
 }

@@ -219,6 +219,11 @@ configures validation) under a `cimnotebook` section, and referenced by name:
         "url": "https://sparql.example.org/query",
         "authType": "basic",
       },
+      {
+        "name": "igm-data",
+        "url": "https://data.example.org/sparql?model=igm1",
+        "schema": "workspace", // data-only endpoint: validate against this file's schemas
+      },
     ],
     "queryTimeoutSeconds": 30, // workspace default for cell executions
     "maxRows": 10000, // workspace default result cap
@@ -233,6 +238,18 @@ SELECT * WHERE { ?s ?p ?o } LIMIT 10
 
 A connection name has no slashes and no dots — that's how it is told apart from a file
 path. `updateUrl`/`shaclUrl` are optional and derived from `url` when omitted.
+
+By default a cell validates against the schema it _runs_ against: the RDFS profiles are
+loaded from the connection's `url` (see [Loading the Schema from a SPARQL
+Endpoint](/cimvocabcheck/endpoints)). For an endpoint that serves instance data only — no
+schema graphs, or a service that is not a full Fuseki dataset, such as one selecting its
+data through a query parameter — set `"schema": "workspace"`. Cells running against
+that connection, by directive or as the notebook or workspace default, are then validated
+against the workspace schema configured in the same `opencgmes.jsonc` (`schemas` /
+`schemasDirectory`), and the endpoint is only ever queried when a cell executes.
+`"schema": "endpoint"` is the default. The option applies to named connections; a raw URL
+in a directive always loads its schema from that URL.
+
 Connections (and the rest of the config) can also be edited in the **CIMNotebook
 sidebar** — see [Configuration sidebar](/cimnotebook/vscode#configuration-sidebar).
 
