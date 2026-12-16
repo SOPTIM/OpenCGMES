@@ -108,9 +108,7 @@ object RdfArchitectSessionBridge {
         val query = JBCefJSQuery.create(browser as JBCefBrowserBase)
         query.addHandler { answer ->
             when {
-                answer.isNullOrBlank() -> {
-                    Unit
-                }
+                answer.isNullOrBlank() -> {}
 
                 answer.startsWith(ERROR_PREFIX) -> {
                     LOG.info(
