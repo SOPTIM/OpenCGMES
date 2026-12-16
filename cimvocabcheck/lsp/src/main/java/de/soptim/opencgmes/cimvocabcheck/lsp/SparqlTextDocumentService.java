@@ -131,7 +131,6 @@ final class SparqlTextDocumentService implements TextDocumentService {
   private final EndpointDefinitionPeek endpointPeek =
       new EndpointDefinitionPeek(Duration.ofSeconds(15));
 
-  /** Generates the same for terms of a model held in RDFArchitect, which has no source files. */
   SparqlTextDocumentService(SchemaManager schemaManager, NotebookDefaults notebookDefaults) {
     this.schemaManager = schemaManager;
     this.notebookDefaults = notebookDefaults;
