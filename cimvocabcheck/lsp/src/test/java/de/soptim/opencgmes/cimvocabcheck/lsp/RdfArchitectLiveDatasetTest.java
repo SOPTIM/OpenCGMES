@@ -30,15 +30,20 @@ import com.sun.net.httpserver.HttpServer;
 import de.soptim.opencgmes.cimvocabcheck.lsp.notebook.NotebookCommandHandler;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import org.apache.jena.graph.NodeFactory;
 import org.eclipse.lsp4j.ExecuteCommandParams;
+import org.eclipse.lsp4j.MessageParams;
+import org.eclipse.lsp4j.services.LanguageClient;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -622,6 +627,176 @@ public class RdfArchitectLiveDatasetTest {
       manager.shutdown();
       deleteTree(workspace);
     }
+  }
+
+  /**
+   * An edit in RDFArchitect re-reads the schema of the config naming it, and nothing else: a
+   * document under that config keeps its schema until the new one lands, instead of dropping to a
+   * syntax check while the whole workspace reloads, and the refreshed load is not announced again.
+   */
+  @Test(timeout = 60_000)
+  public void anEditBehindANestedConfigRefreshesThatSchemaQuietly() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-refresh");
+    Path nested = java.nio.file.Files.createDirectories(workspace.resolve("queries"));
+    java.nio.file.Files.writeString(nested.resolve("opencgmes.jsonc"), rdfArchitectConfig());
+
+    SchemaManager manager = new SchemaManager();
+    List<String> messages = new CopyOnWriteArrayList<>();
+    manager.setClient(recordingClient(messages));
+    try {
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace); // the root itself has no config
+      assertTrue(await(manager, nested));
+      long announced = loadAnnouncements(messages);
+
+      turtle = profile("Breaker", "Disconnector");
+      changeId = "9f1c1c1e-0000-4000-8000-000000000001";
+
+      boolean seen = false;
+      for (int i = 0; i < 200 && !seen; i++) {
+        Optional<WorkspaceSchema> schema = manager.workspaceSchemaFor(nested);
+        assertTrue("the schema must be served while it is refreshed", schema.isPresent());
+        seen = knowsClass(schema.get(), "Disconnector");
+        Thread.sleep(20);
+      }
+
+      assertTrue("the edit must arrive", seen);
+      assertEquals("a refresh must not be announced", announced, loadAnnouncements(messages));
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
+  /**
+   * A refresh after an edit that the instance fails to serve keeps the workspace schema loaded
+   * before, as a directive's refresh does, and the edit still arrives once it can be read.
+   */
+  @Test(timeout = 60_000)
+  public void aRefreshThatFailsKeepsTheWorkspaceSchema() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-keep");
+    java.nio.file.Files.writeString(workspace.resolve("opencgmes.jsonc"), rdfArchitectConfig());
+
+    SchemaManager manager = new SchemaManager();
+    try {
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace);
+      for (int i = 0; i < 200 && manager.getApi().isEmpty(); i++) {
+        Thread.sleep(20);
+      }
+      assertTrue("the workspace schema must load first", manager.getApi().isPresent());
+
+      contentDown = true;
+      turtle = profile("Breaker", "Disconnector");
+      changeId = "9f1c1c1e-0000-4000-8000-000000000001";
+
+      int contentBefore = contentRequests.get();
+      for (int i = 0; i < 200 && contentRequests.get() == contentBefore; i++) {
+        manager.workspaceSchemaFor(workspace);
+        Thread.sleep(20);
+      }
+      assertTrue("the edit must have triggered a refetch", contentRequests.get() > contentBefore);
+      for (int i = 0; i < 20; i++) {
+        assertTrue(
+            "the schema must be served while its refetch fails",
+            manager.workspaceSchemaFor(workspace).isPresent());
+        Thread.sleep(20);
+      }
+
+      contentDown = false;
+      boolean seen = false;
+      for (int i = 0; i < 200 && !seen; i++) {
+        seen =
+            manager
+                .workspaceSchemaFor(workspace)
+                .map(ws -> knowsClass(ws, "Disconnector"))
+                .orElse(false);
+        Thread.sleep(50);
+      }
+      assertTrue("the edit must arrive once it can be read", seen);
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
+  /**
+   * A config edited while its RDFArchitect load is still running: what that load brings back was
+   * read for the config as it was, and must not replace the schema the reload built for it now.
+   */
+  @Test(timeout = 60_000)
+  public void aLoadStartedBeforeAReloadDoesNotReplaceTheReloadedSchema() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-reload");
+    Path nested = java.nio.file.Files.createDirectories(workspace.resolve("queries"));
+    Path config = nested.resolve("opencgmes.jsonc");
+    java.nio.file.Files.writeString(nested.resolve("profile.rdf"), SCHEMA_RDF);
+    java.nio.file.Files.writeString(config, rdfArchitectConfig());
+
+    SchemaManager manager = new SchemaManager();
+    try {
+      var loaded = new java.util.concurrent.CountDownLatch(1);
+      manager.addOnLoadedCallback(loaded::countDown);
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace); // the root itself has no config
+      assertTrue(loaded.await(10, java.util.concurrent.TimeUnit.SECONDS));
+
+      gate = new java.util.concurrent.CountDownLatch(1);
+      assertTrue(manager.workspaceSchemaFor(nested).isEmpty());
+      awaitRequest();
+
+      java.nio.file.Files.writeString(
+          config, "{ \"cimvocabcheck\": { \"schemas\": [\"profile.rdf\"] } }");
+      manager.reloadAsync();
+      boolean reloaded = false;
+      for (int i = 0; i < 200 && !reloaded; i++) {
+        reloaded = fromFiles(manager, nested);
+        Thread.sleep(20);
+      }
+      assertTrue("the reload must build the schema from the file", reloaded);
+
+      gate.countDown();
+      gate = null;
+      for (int i = 0; i < 40; i++) {
+        assertTrue(
+            "the load started for the previous config must not replace it",
+            fromFiles(manager, nested));
+        Thread.sleep(50);
+      }
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
+  private static String rdfArchitectConfig() {
+    return "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }";
+  }
+
+  /** Whether the schema for {@code docDir} was built from schema files, which index definitions. */
+  private static boolean fromFiles(SchemaManager manager, Path docDir) {
+    return manager.workspaceSchemaFor(docDir).map(ws -> ws.definitionIndex() != null).orElse(false);
+  }
+
+  private static boolean knowsClass(WorkspaceSchema schema, String className) {
+    return !schema.api().schemaIndex().findClass(NodeFactory.createURI(CIM + className)).isEmpty();
+  }
+
+  private static long loadAnnouncements(List<String> messages) {
+    return messages.stream().filter(m -> m.contains("schema loaded from RDFArchitect")).count();
+  }
+
+  /** A language client that records the messages it is asked to show, and ignores the rest. */
+  private static LanguageClient recordingClient(List<String> messages) {
+    return (LanguageClient)
+        Proxy.newProxyInstance(
+            LanguageClient.class.getClassLoader(),
+            new Class<?>[] {LanguageClient.class},
+            (proxy, method, args) -> {
+              if ("showMessage".equals(method.getName())) {
+                messages.add(((MessageParams) args[0]).getMessage());
+              }
+              return null;
+            });
   }
 
   /** Waits until a request has reached the stub. */

@@ -502,9 +502,9 @@ final class SchemaManager {
       Path configFile = Path.of(key);
       CimvocabcheckConfig config = ConfigLoader.load(configFile);
       if (namesRdfArchitect(config)) {
-        return startRdfArchitectLoad(key, configFile, config, false);
+        return startRdfArchitectLoad(key, configFile, config);
       }
-      return buildSchemaForConfig(configFile, config, false);
+      return buildSchemaForConfig(configFile, config);
     } catch (Exception e) {
       LOG.error("Failed to load schema for {}: {}", key, e.getMessage(), e);
       notify(
@@ -520,11 +520,9 @@ final class SchemaManager {
    * Kicks off a config's RDFArchitect load on the endpoint pool, and answers syntax-only until it
    * lands — the open documents are revalidated then. A load already running, or one that failed
    * within {@link #failureTtl}, is not repeated.
-   *
-   * @param quiet whether the load may announce itself; a retry does not
    */
   private WorkspaceSchema startRdfArchitectLoad(
-      String key, Path configFile, CimvocabcheckConfig config, boolean quiet) {
+      String key, Path configFile, CimvocabcheckConfig config) {
     WorkspaceSchema pending = noSchemaWorkspace(config.checkStandardVocabulary());
     String liveKey = configLiveKey(configFile);
     if (isFailed(liveKey)) {
@@ -537,7 +535,7 @@ final class SchemaManager {
     endpointExecutor.submit(
         () -> {
           try {
-            WorkspaceSchema loaded = buildSchemaFromRdfArchitect(config, configFile, quiet);
+            WorkspaceSchema loaded = buildSchemaFromRdfArchitect(config, configFile, false);
             if (ifCurrent(generation, () -> workspaceSchemaCache.put(key, loaded))
                 && loaded.api() != null) {
               fireOnLoaded();
@@ -567,20 +565,66 @@ final class SchemaManager {
       return;
     }
     LOG.info("Retrying the RDFArchitect schema of {}", configKey);
-    if (configKey.equals(primaryConfigKey)) {
-      reloadQuietlyAsync();
+    refreshConfigSchemaAsync(configFile);
+  }
+
+  /**
+   * Re-reads the RDFArchitect schema of one config in the background, without announcing it: after
+   * an edit over there, or once a failed load may be retried.
+   *
+   * <p>Only that config's schema is rebuilt. Reloading the workspace instead would re-parse every
+   * other schema and drop the cached ones of other configs — so documents under them would fall
+   * back to a syntax check, and their loads announce themselves again, on every edit made in
+   * RDFArchitect. The schema being replaced is served until then, and kept when the instance does
+   * not answer, as a directive's is.
+   */
+  private void refreshConfigSchemaAsync(Path configFile) {
+    String liveKey = configLiveKey(configFile);
+    long generation = claim(liveKey);
+    if (generation == NOT_CLAIMED) {
       return;
     }
+    endpointExecutor.submit(
+        () -> {
+          try {
+            refreshConfigSchema(configFile, generation);
+          } finally {
+            inFlightEndpoints.remove(liveKey, generation);
+          }
+        });
+  }
+
+  private void refreshConfigSchema(Path configFile, long generation) {
+    CimvocabcheckConfig config;
     try {
-      CimvocabcheckConfig config = ConfigLoader.load(configFile);
-      // The config may have stopped naming RDFArchitect since the failure was recorded — the
-      // window between that edit and the reload that clears the failure. Loading it as an
-      // RDFArchitect schema anyway fails with an exception nothing is there to observe.
-      if (namesRdfArchitect(config)) {
-        startRdfArchitectLoad(configKey, configFile, config, true);
-      }
+      config = ConfigLoader.load(configFile);
     } catch (Exception e) {
-      LOG.debug("Could not retry the RDFArchitect schema of {}: {}", configKey, e.getMessage());
+      LOG.debug("Could not refresh the RDFArchitect schema of {}: {}", configFile, e.getMessage());
+      return;
+    }
+    // The config may have stopped naming RDFArchitect since; the reload that edit triggers
+    // rebuilds it.
+    if (!namesRdfArchitect(config)) {
+      return;
+    }
+    Optional<WorkspaceSchema> read = readSchemaFromRdfArchitect(config, configFile, true);
+    if (read.isEmpty()) {
+      return; // not answered: keep serving what was read before
+    }
+    WorkspaceSchema loaded = read.get();
+    String key = configFile.toString();
+    boolean published =
+        ifCurrent(
+            generation,
+            () -> {
+              if (key.equals(primaryConfigKey)) {
+                publishPrimary(loaded);
+              } else {
+                workspaceSchemaCache.put(key, loaded);
+              }
+            });
+    if (published && loaded.api() != null) {
+      fireOnLoaded();
     }
   }
 
@@ -976,9 +1020,10 @@ final class SchemaManager {
   }
 
   /**
-   * Drops everything read from RDFArchitect: another session holds different datasets. Loads still
-   * running belong to the previous connection: they no longer publish what they read, and their
-   * claims are released so the loads for this connection can start straight away.
+   * Drops everything read from RDFArchitect, when the connection changes — another session holds
+   * different datasets — and on every reload, after which a config may name another dataset or none
+   * at all. Loads still running were started for what came before: they no longer publish what they
+   * read, and their claims are released so the loads for what is current can start straight away.
    */
   private void forgetRdfArchitectSchemas() {
     synchronized (rdfArchitectLock) {
@@ -1005,15 +1050,15 @@ final class SchemaManager {
   }
 
   /**
-   * Publishes what a load read, unless the RDFArchitect connection has changed since {@code
-   * generation}.
+   * Publishes what a load read, unless the RDFArchitect connection has changed or the workspace has
+   * been reloaded since {@code generation}.
    *
    * @return whether it was published
    */
   private boolean ifCurrent(long generation, Runnable publish) {
     synchronized (rdfArchitectLock) {
       if (generation != rdfArchitectGeneration.get()) {
-        LOG.debug("Dropping a schema read through a previous RDFArchitect connection");
+        LOG.debug("Dropping a schema read for a previous RDFArchitect connection or config");
         return false;
       }
       publish.run();
@@ -1061,8 +1106,8 @@ final class SchemaManager {
    * @param stamp the change stamp from {@link #liveStampOf} taken before the content was read, or
    *     {@code null} when it could not be read — the source is still watched, and the first stamp
    *     that can be read counts as a change, since an edit may have slipped in unnoticed
-   * @param onChanged rebuilds that schema — refetching the one document source for a directive,
-   *     reloading the workspace for a config
+   * @param onChanged rebuilds that schema — refetching the one document source for a directive, the
+   *     one config's schema for a config
    */
   private void rememberLiveSource(
       String key,
@@ -1105,17 +1150,6 @@ final class SchemaManager {
   /** Cache key for the live source behind a config's schema. */
   private static String configLiveKey(Path configFile) {
     return CONFIG_KEY + configFile;
-  }
-
-  /**
-   * Reloads the workspace schema without announcing it. A live RDFArchitect dataset reloads
-   * whenever someone edits the model, and a toast per edit would be noise rather than news.
-   */
-  private void reloadQuietlyAsync() {
-    Path root = workspaceRoot;
-    if (root != null) {
-      executor.submit(() -> loadSync(root, true));
-    }
   }
 
   /**
@@ -1326,21 +1360,12 @@ final class SchemaManager {
   // ---- Private ---------------------------------------------------------------------------
 
   private void loadSync(Path root) {
-    loadSync(root, false);
-  }
-
-  private void loadSync(Path root, boolean quiet) {
     // Endpoint schemas and per-config schemas are cached for the session; drop them on reload so
-    // a strictness change propagates and any transient load failures get retried.
-    //
-    // Not on a quiet reload, though: that one means a live RDFArchitect dataset moved, and an
-    // endpoint schema has nothing to do with it — refetching every one of them (and announcing it)
-    // each time somebody edits a class over there would be a lot of noise about nothing. A
-    // directive-backed RDFArchitect schema refreshes itself, see refetchDirectiveSchema.
-    if (!quiet) {
-      endpointCache.clear();
-      failedEndpoints.clear();
-    }
+    // a strictness change propagates and any transient load failures get retried. RDFArchitect
+    // loads still running were started for the config as it was, and must not land afterwards.
+    forgetRdfArchitectSchemas();
+    endpointCache.clear();
+    failedEndpoints.clear();
     workspaceSchemaCache.clear();
     rdfArchitectRefCache.clear();
 
@@ -1349,34 +1374,24 @@ final class SchemaManager {
     try {
       WorkspaceSchema primary =
           configFile.isPresent()
-              ? buildSchemaForConfig(configFile.get(), ConfigLoader.load(configFile.get()), quiet)
+              ? buildSchemaForConfig(configFile.get(), ConfigLoader.load(configFile.get()))
               : noSchemaWorkspace();
-      apiRef.set(primary.api());
-      levelRef.set(primary.level());
-      rulesRef.set(primary.rules());
-      defRef.set(primary.definitionIndex());
-      namedGraphRef.set(primary.namedGraphScope());
-      checkStdVocabRef.set(primary.checkStandardVocab());
-      profileGraphsRef.set(primary.profileGraphs());
+      publishPrimary(primary);
 
       if (primary.api() == null) {
         LOG.info(
             "No schema configured under {} — syntax-only unless a # [endpoint=...] is used", root);
-        if (!quiet) {
-          notify(
-              MessageType.Info,
-              "CIMVocabCheck: no schema configured — checking SPARQL/SHACL syntax only. Add"
-                  + " \"schemas\" to opencgmes.jsonc, or a \"# [endpoint=...]\" directive, for"
-                  + " schema-based validation.");
-        }
+        notify(
+            MessageType.Info,
+            "CIMVocabCheck: no schema configured — checking SPARQL/SHACL syntax only. Add"
+                + " \"schemas\" to opencgmes.jsonc, or a \"# [endpoint=...]\" directive, for"
+                + " schema-based validation.");
       } else {
         LOG.info(
             "Schema loaded successfully from {} (strictness: {})",
             configFile.get(),
             primary.level());
-        if (!quiet) {
-          notify(MessageType.Info, "CIMVocabCheck: schema loaded successfully.");
-        }
+        notify(MessageType.Info, "CIMVocabCheck: schema loaded successfully.");
       }
       fireOnLoaded();
     } catch (Exception e) {
@@ -1391,20 +1406,31 @@ final class SchemaManager {
     }
   }
 
+  /** Makes {@code primary} the schema of the workspace-root config. */
+  private void publishPrimary(WorkspaceSchema primary) {
+    apiRef.set(primary.api());
+    levelRef.set(primary.level());
+    rulesRef.set(primary.rules());
+    defRef.set(primary.definitionIndex());
+    namedGraphRef.set(primary.namedGraphScope());
+    checkStdVocabRef.set(primary.checkStandardVocab());
+    profileGraphsRef.set(primary.profileGraphs());
+  }
+
   /**
    * Builds a {@link WorkspaceSchema} from a discovered config file. When the config declares no
    * {@code schemas}/{@code schemasDirectory}, the result carries no schema (a syntax-only context);
    * there is no bundled default. Config-relative schema paths resolve against the config's
    * directory.
    */
-  private WorkspaceSchema buildSchemaForConfig(
-      Path configFile, CimvocabcheckConfig config, boolean quietLoad) throws Exception {
+  private WorkspaceSchema buildSchemaForConfig(Path configFile, CimvocabcheckConfig config)
+      throws Exception {
     Path base = configFile.toAbsolutePath().getParent();
     // A config that no longer names RDFArchitect must stop being polled for edits; only
     // buildSchemaFromRdfArchitect re-arms the entry, so dropping it here is what bounds that.
     liveSources.remove(configLiveKey(configFile));
     if (namesRdfArchitect(config)) {
-      return buildSchemaFromRdfArchitect(config, configFile, quietLoad);
+      return buildSchemaFromRdfArchitect(config, configFile, false);
     }
     Optional<SchemaLoader.SchemaAndSources> loaded = SchemaLoader.loadWithSources(config, base);
     if (loaded.isEmpty()) {
@@ -1432,18 +1458,28 @@ final class SchemaManager {
    */
   private WorkspaceSchema buildSchemaFromRdfArchitect(
       CimvocabcheckConfig config, Path configFile, boolean quietLoad) {
+    return readSchemaFromRdfArchitect(config, configFile, quietLoad)
+        .orElseGet(() -> noSchemaWorkspace(config.checkStandardVocabulary()));
+  }
+
+  /**
+   * {@link #buildSchemaFromRdfArchitect}, telling an instance that did not answer — empty — apart
+   * from one that answered it holds no schema, which is a workspace without one.
+   */
+  private Optional<WorkspaceSchema> readSchemaFromRdfArchitect(
+      CimvocabcheckConfig config, Path configFile, boolean quietLoad) {
     // Read before the connection, so that a change in between drops this load rather than letting
     // it publish under the new connection.
     long generation = rdfArchitectGeneration.get();
     RdfArchitectConnection connection = rdfArchitect.get();
     RdfArchitectSource source = resolveRdfArchitectSource(config, connection);
     if (source == null) {
-      return noSchemaWorkspace(config.checkStandardVocabulary());
+      return Optional.of(noSchemaWorkspace(config.checkStandardVocabulary()));
     }
     String stamp = liveStampOf(source, connection);
     EndpointSchema es = loadFromRdfArchitect(source, connection, configFile, quietLoad, generation);
     if (es == null) {
-      return noSchemaWorkspace(config.checkStandardVocabulary());
+      return Optional.empty();
     }
     if (!es.hasSchema()) {
       notify(
@@ -1453,15 +1489,19 @@ final class SchemaManager {
               + " "
               + describeNoSchema(es)
               + " — validating SPARQL syntax only.");
-      return noSchemaWorkspace(config.checkStandardVocabulary());
+      return Optional.of(noSchemaWorkspace(config.checkStandardVocabulary()));
     }
     ifCurrent(
         generation,
         () ->
             rememberLiveSource(
-                configLiveKey(configFile), source, connection, stamp, this::reloadQuietlyAsync));
+                configLiveKey(configFile),
+                source,
+                connection,
+                stamp,
+                () -> refreshConfigSchemaAsync(configFile)));
     reportRdfArchitectLoaded(source, es, quietLoad);
-    return assembleFromEndpoint(config, es);
+    return Optional.of(assembleFromEndpoint(config, es));
   }
 
   /**
