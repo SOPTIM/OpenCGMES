@@ -48,6 +48,31 @@ export function normalizeBaseUrl(url: string): string {
     return new URL(url.trim()).toString().replace(/\/+$/, "");
 }
 
+/** The origin of a URL, or undefined when it is not one. */
+export function originOf(url: string): string | undefined {
+    try {
+        return new URL(url).origin;
+    } catch {
+        return undefined;
+    }
+}
+
+const HTML_ESCAPES: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+
+/**
+ * Escapes text for an HTML attribute value or element content. A URL needs it too: `new URL`
+ * keeps a `"` in the host, and the instance URL comes from a setting a repository can set.
+ */
+export function escapeHtml(text: string): string {
+    return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
+}
+
 /**
  * RDFArchitect's deep link for a term. Every kind of term uses the `class` parameter: a class opens
  * itself, an attribute, association or enum entry opens the class declaring it.

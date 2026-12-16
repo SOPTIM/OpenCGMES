@@ -22,10 +22,12 @@ import {
     datasetNameFor,
     datasetNames,
     defaultPrefixDecisions,
+    escapeHtml,
     importProgress,
     type ImportJobStatus,
     localNameOf,
     normalizeBaseUrl,
+    originOf,
     parseTermLink,
     snapshotDatasetName,
     termDeepLink,
@@ -53,6 +55,33 @@ describe("normalizeBaseUrl", () => {
 
     it("rejects something that is not a URL", () => {
         assert.throws(() => normalizeBaseUrl("not a url"));
+    });
+});
+
+describe("originOf", () => {
+    it("gives the origin a page reports as event.origin", () => {
+        assert.equal(
+            originOf("http://localhost:3000/rdfa/mainpage?class=x"),
+            "http://localhost:3000",
+        );
+        assert.equal(originOf("https://HOST:443/"), "https://host");
+    });
+
+    it("answers undefined for something that is not a URL", () => {
+        assert.equal(originOf("not a url"), undefined);
+    });
+});
+
+describe("escapeHtml", () => {
+    it("keeps a quote in a URL's host from ending the attribute it is written into", () => {
+        // new URL accepts a quote in the host, and the instance URL is a setting a repository sets.
+        const url = new URL('http://x"srcdoc="y').toString();
+        assert.ok(url.includes('"'));
+        assert.ok(!escapeHtml(url).includes('"'));
+    });
+
+    it("escapes every character that is special in markup", () => {
+        assert.equal(escapeHtml(`a&b<c>d"e'f`), "a&amp;b&lt;c&gt;d&quot;e&#39;f");
     });
 });
 

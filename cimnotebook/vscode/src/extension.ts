@@ -26,16 +26,19 @@ import {
     LanguageClient,
     LanguageClientOptions,
     ServerOptions,
+    State,
     TransportKind,
 } from "vscode-languageclient/node";
 import {
     datasetNameFor,
     datasetNames,
     defaultPrefixDecisions,
+    escapeHtml,
     importProgress,
     type ImportJobStatus,
     localNameOf,
     normalizeBaseUrl,
+    originOf,
     parseTermLink,
     RDFA_TERM_SCHEME,
     snapshotDatasetName,
@@ -245,6 +248,13 @@ function doActivate(context: vscode.ExtensionContext, connectionStore: Connectio
     }
 
     client = buildClient(serverJar, context);
+    // A server restarted after a crash starts without the connection its predecessor had, and
+    // connectRdfArchitectSession does not send a connection it already holds.
+    client.onDidChangeState((e) => {
+        if (e.newState === State.Running && connectedSession) {
+            void sendConnectionToServer(connectedSession);
+        }
+    });
     // A backend session outlives the editor, so a workspace that was reading live datasets can
     // keep doing so without opening the panel again — once the server is up to be told about it.
     client.start().then(
@@ -918,6 +928,8 @@ async function restoreRdfArchitectSession(): Promise<void> {
         out.appendLine(`Reconnected to the RDFArchitect session at ${remembered.url}.`);
     } else {
         await rememberSession(undefined);
+        // The server may still hold it, from before the instance restarted.
+        await sendConnectionToServer(undefined);
         out.appendLine(
             "The remembered RDFArchitect session is gone — open the panel to reconnect.",
         );
@@ -977,7 +989,14 @@ async function reportMissingSession(base: string): Promise<void> {
 async function reconnectRdfArchitect(): Promise<void> {
     connectedSession = undefined;
     await restoreRdfArchitectSession();
-    if (!connectedSession) {
+    if (connectedSession) {
+        return;
+    }
+    if (rdfArchitectPanel) {
+        // Nothing reloads a panel that is already open, so it has to be asked to report again.
+        rdfArchitectPanel.reveal();
+        void rdfArchitectPanel.webview.postMessage({ command: "askSession" });
+    } else {
         await openRdfArchitect();
     }
 }
@@ -1305,17 +1324,24 @@ function showRdfArchitectPanel(
         },
     );
     panel.webview.html = rdfArchitectHtml(url);
-    panel.webview.onDidReceiveMessage((msg: { command?: string; url?: string; id?: string }) => {
-        if (msg.command === "openExternal" && msg.url) {
-            void vscode.env.openExternal(vscode.Uri.parse(msg.url));
-        } else if (msg.command === "sendSchema") {
-            void sendSchemaToRdfArchitect();
-        } else if (msg.command === "session" && msg.id) {
-            void connectRdfArchitectSession(rdfArchitectPanelBase ?? base, msg.id);
-        } else if (msg.command === "sessionUnavailable") {
-            void reportMissingSession(rdfArchitectPanelBase ?? base);
-        }
-    });
+    panel.webview.onDidReceiveMessage(
+        (msg: { command?: string; url?: string; id?: string; origin?: string }) => {
+            const panelBase = rdfArchitectPanelBase ?? base;
+            if (msg.command === "openExternal" && msg.url) {
+                void vscode.env.openExternal(vscode.Uri.parse(msg.url));
+            } else if (msg.command === "sendSchema") {
+                void sendSchemaToRdfArchitect();
+            } else if (msg.command === "session" && msg.id) {
+                // A session is a credential for the instance that reported it: one from the page
+                // shown before the panel was re-pointed must not be filed under the new instance.
+                if (msg.origin !== undefined && msg.origin === originOf(panelBase)) {
+                    void connectRdfArchitectSession(panelBase, msg.id);
+                }
+            } else if (msg.command === "sessionUnavailable") {
+                void reportMissingSession(panelBase);
+            }
+        },
+    );
     panel.onDidDispose(() => {
         rdfArchitectPanel = undefined;
         rdfArchitectPanelBase = undefined;
@@ -1373,7 +1399,7 @@ function rdfArchitectHtml(url: string): string {
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy"
-          content="default-src 'none'; frame-src ${origin}; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+          content="default-src 'none'; frame-src ${escapeHtml(origin)}; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
     <style>
         html, body { height: 100%; margin: 0; padding: 0; }
         body { display: flex; flex-direction: column; }
@@ -1394,12 +1420,12 @@ function rdfArchitectHtml(url: string): string {
 </head>
 <body>
     <div id="toolbar">
-        <span>${origin}</span>
+        <span>${escapeHtml(origin)}</span>
         <button id="sendSchema">Send Schema</button>
         <button id="reload">Reload</button>
         <button id="external">Open in Browser</button>
     </div>
-    <iframe id="app" src="${url}" allow="clipboard-read; clipboard-write"></iframe>
+    <iframe id="app" src="${escapeHtml(url)}" allow="clipboard-read; clipboard-write"></iframe>
     <script nonce="${nonce}">
         const vscodeApi = acquireVsCodeApi();
         const appOrigin = ${JSON.stringify(origin)};
@@ -1425,7 +1451,13 @@ function rdfArchitectHtml(url: string): string {
         window.addEventListener("message", event => {
             if (event.origin === appOrigin && event.data && event.data.type === "rdfa:session") {
                 sessionAsked = Infinity; // answered; stop asking
-                vscodeApi.postMessage({ command: "session", id: event.data.id });
+                // With the origin, so that an answer still on its way when the panel is pointed
+                // at another instance is not filed under that one.
+                vscodeApi.postMessage({ command: "session", id: event.data.id, origin: event.origin });
+            } else if (event.origin !== appOrigin && event.data && event.data.command === "askSession") {
+                // The extension lost the session, e.g. on Reconnect after the instance restarted.
+                sessionAsked = 0;
+                askForSession();
             }
         });
         document.getElementById("app").addEventListener("load", () => {
