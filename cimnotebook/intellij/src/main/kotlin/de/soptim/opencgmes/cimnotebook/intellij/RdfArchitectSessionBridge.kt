@@ -35,6 +35,7 @@ import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
 import org.eclipse.lsp4j.ExecuteCommandParams
+import org.eclipse.lsp4j.services.LanguageServer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -99,6 +100,9 @@ object RdfArchitectSessionBridge {
      * [base] is asked each time rather than passed as a value: the browser is reused when the
      * configured instance changes, and a session reported under the previous instance is one the
      * language server pairs with the wrong URL and then declines to use.
+     *
+     * Only pages of that instance report: a term link may take the view to another instance, whose
+     * session filed under the configured URL would be sent to the configured instance.
      */
     fun attach(
         project: Project,
@@ -107,20 +111,10 @@ object RdfArchitectSessionBridge {
     ) {
         val query = JBCefJSQuery.create(browser as JBCefBrowserBase)
         query.addHandler { answer ->
-            when {
-                answer.isNullOrBlank() -> {}
-
-                answer.startsWith(ERROR_PREFIX) -> {
-                    LOG.info(
-                        "RDFArchitect at ${base()} did not answer which session it uses (" +
-                            answer.removePrefix(ERROR_PREFIX) +
-                            "); reading the session cookie instead.",
-                    )
-                }
-
-                else -> {
-                    connect(project, base(), answer)
-                }
+            // Not on the browser's thread: connecting writes to the password safe and waits for
+            // the language server.
+            ApplicationManager.getApplication().executeOnPooledThread {
+                onAppAnswer(project, base(), answer)
             }
             null
         }
@@ -131,15 +125,47 @@ object RdfArchitectSessionBridge {
                     frame: CefFrame?,
                     httpStatusCode: Int,
                 ) {
-                    if (frame?.isMain != true) {
+                    val instance = base()
+                    if (frame?.isMain != true || !RdfArchitectInstance.isPageOf(instance, frame.url)) {
                         return
                     }
-                    readSessionCookie(project, browser, base())
+                    readSessionCookie(project, browser, instance)
                     askTheApp(cefBrowser, query)
                 }
             },
             browser.cefBrowser,
         )
+    }
+
+    /**
+     * Handles what [askTheApp] reports: `<origin> <session id>`, or an error. The origin is the
+     * reporting page's own, so an answer from a page the view has since left for another instance
+     * is not filed under this one.
+     */
+    private fun onAppAnswer(
+        project: Project,
+        base: String,
+        answer: String?,
+    ) {
+        when {
+            answer.isNullOrBlank() -> {}
+
+            answer.startsWith(ERROR_PREFIX) -> {
+                LOG.info(
+                    "RDFArchitect at $base did not answer which session it uses (" +
+                        answer.removePrefix(ERROR_PREFIX) +
+                        "); reading the session cookie instead.",
+                )
+            }
+
+            else -> {
+                val origin = answer.substringBefore(' ')
+                val id = answer.substringAfter(' ', "")
+                if (id.isNotBlank() && origin == RdfArchitectInstance.originOf(base)) {
+                    connect(project, base, id)
+                }
+            }
+        }
     }
 
     /**
@@ -187,7 +213,9 @@ object RdfArchitectSessionBridge {
                 fetch(api + '/session', { credentials: 'include' })
                     .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
                     .then(s => {
-                        const answer = (s && s.id) ? s.id : '${ERROR_PREFIX}no id in the answer';
+                        const answer = (s && s.id)
+                            ? location.origin + ' ' + s.id
+                            : '${ERROR_PREFIX}no id in the answer';
                         ${query.inject("answer")}
                     })
                     .catch(e => {
@@ -284,6 +312,26 @@ object RdfArchitectSessionBridge {
         project.putUserData(CONNECTION_KEY, null)
         forget(project)
         send(project, null)
+    }
+
+    /**
+     * Hands this project's connection to a language server that has just started.
+     *
+     * A new server process knows nothing of its predecessor's connection — after a crash, or the
+     * restart that applying the settings triggers — and [connect] does not send a connection it
+     * already holds, so without this, live workspaces would stay unreadable until the IDE restarts.
+     */
+    fun resend(
+        project: Project,
+        server: LanguageServer,
+    ) {
+        val current = connection(project) ?: return
+        server.workspaceService
+            .executeCommand(ExecuteCommandParams(CMD_CONNECT, listOf<Any>(current.url, current.id)))
+            .exceptionally {
+                LOG.info("Could not hand the RDFArchitect session to the restarted server: ${it.message}")
+                null
+            }
     }
 
     private fun send(

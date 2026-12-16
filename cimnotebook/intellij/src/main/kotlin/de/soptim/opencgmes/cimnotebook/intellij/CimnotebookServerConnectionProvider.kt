@@ -20,6 +20,7 @@ package de.soptim.opencgmes.cimnotebook.intellij
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.project.Project
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
+import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.server.ProcessStreamConnectionProvider
 import de.soptim.opencgmes.cimnotebook.intellij.settings.CimnotebookSettings
 import java.io.File
@@ -82,6 +83,8 @@ class CimnotebookServerConnectionProvider : LanguageServerFactory {
         }
         return emptyList()
     }
+
+    override fun createLanguageClient(project: Project): LanguageClientImpl = CimnotebookLanguageClient(project)
 
     override fun createConnectionProvider(project: Project): ProcessStreamConnectionProvider {
         val settings = CimnotebookSettings.getInstance()

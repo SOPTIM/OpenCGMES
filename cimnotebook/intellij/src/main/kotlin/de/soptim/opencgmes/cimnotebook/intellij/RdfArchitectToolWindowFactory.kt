@@ -124,8 +124,14 @@ class RdfArchitectToolWindowFactory :
             AllIcons.Actions.Refresh,
         ) {
         override fun actionPerformed(e: AnActionEvent) {
-            e.project?.let { RdfArchitectSessionBridge.disconnect(it) }
-            panel.reload()
+            val project = e.project ?: return
+            // Off the EDT: forgetting the session writes to the password safe and waits for the
+            // language server. The reload follows only then, so that the disconnect cannot reach
+            // the server after the session the reloaded view reports.
+            ApplicationManager.getApplication().executeOnPooledThread {
+                RdfArchitectSessionBridge.disconnect(project)
+                ApplicationManager.getApplication().invokeLater({ panel.reload() }, project.disposed)
+            }
         }
     }
 

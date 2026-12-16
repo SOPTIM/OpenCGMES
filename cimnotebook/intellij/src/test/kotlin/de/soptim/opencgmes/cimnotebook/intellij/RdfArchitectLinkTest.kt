@@ -185,6 +185,27 @@ class RdfArchitectLinkTest {
     }
 
     @Test
+    fun `only pages of the configured instance report its session`() {
+        val base = "http://localhost:3000/"
+        assertTrue(RdfArchitectInstance.isPageOf(base, "http://localhost:3000"))
+        assertTrue(RdfArchitectInstance.isPageOf(base, "http://localhost:3000/mainpage?class=urn%3Ax"))
+        assertTrue(RdfArchitectInstance.isPageOf(base, "http://localhost:3000/?dataset=grid"))
+        // A term link can take the view to the instance a config names instead.
+        assertFalse(RdfArchitectInstance.isPageOf(base, "https://other:3000/mainpage?class=x"))
+        assertFalse(RdfArchitectInstance.isPageOf(base, "http://localhost:30001/"))
+        assertFalse(RdfArchitectInstance.isPageOf("https://host/rdfa", "https://host/rdfa-other/"))
+        assertFalse(RdfArchitectInstance.isPageOf(base, null))
+    }
+
+    @Test
+    fun `an origin is spelled the way the browser reports it`() {
+        assertEquals("http://localhost:3000", RdfArchitectInstance.originOf("http://localhost:3000/rdfa/"))
+        assertEquals("https://host", RdfArchitectInstance.originOf("https://HOST:443/x"))
+        assertEquals("http://host", RdfArchitectInstance.originOf("http://host:80"))
+        assertNull(RdfArchitectInstance.originOf("not a url"))
+    }
+
+    @Test
     fun `a term's local name is what a chooser shows`() {
         assertEquals(
             "ACLineSegment",
