@@ -18,6 +18,7 @@ on:
       - "scripts/compute-version.sh"
       - "scripts/set-versions.sh"
       - ".github/workflows/cimnotebook-ci.yml"
+      - ".github/maven-settings.xml"
       - ".github/workflows/cimnotebook-release.yml"
   # Other branches are tested through their pull request: a push trigger for every branch ran
   # each pull request commit twice, doubling what CI downloads from Maven Central.
@@ -36,6 +37,7 @@ on:
       - "scripts/compute-version.sh"
       - "scripts/set-versions.sh"
       - ".github/workflows/cimnotebook-ci.yml"
+      - ".github/maven-settings.xml"
       - ".github/workflows/cimnotebook-release.yml"
 
 permissions:
@@ -44,6 +46,18 @@ permissions:
 concurrency:
   group: cimnotebook-ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # Every mvn call of this workflow resolves through Google's mirror of Maven Central. Central
+  # throttles by IP address, and runners share theirs with all of GitHub Actions, so builds
+  # failed with "429 Too Many Requests". Passed as global settings (-gs), so the user settings
+  # setup-java writes for publishing still apply. A download that fails anyway is retried six
+  # times instead of three, with a growing backoff; Maven 3.9 reads the first key, Maven 4 the
+  # second.
+  MAVEN_ARGS: >-
+    -gs ${{ github.workspace }}/.github/maven-settings.xml
+    -Daether.connector.http.retryHandler.count=6
+    -Daether.transport.http.retryHandler.count=6
 
 jobs:
   # ---- TypeScript type-check -----------------------------------------------
