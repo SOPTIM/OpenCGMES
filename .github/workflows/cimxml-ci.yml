@@ -7,7 +7,10 @@ on:
       - ".gitmodules"
       - ".github/workflows/cimxml-ci.yml"
       - ".github/workflows/cimxml-release.yml"
+  # Other branches are tested through their pull request: a push trigger for every branch ran
+  # each pull request commit twice, doubling what CI downloads from Maven Central.
   push:
+    branches: [main]
     paths:
       - "cimxml/**"
       - ".gitmodules"

@@ -14,7 +14,10 @@ on:
       - ".github/workflows/cimvocabcheck-ci.yml"
       - ".github/workflows/cimvocabcheck-release.yml"
       - ".github/workflows/docker-publish.yml"
+  # Other branches are tested through their pull request: a push trigger for every branch ran
+  # each pull request commit twice, doubling what CI downloads from Maven Central.
   push:
+    branches: [main]
     paths:
       - "cimvocabcheck/**"
       - "cimxml/**"

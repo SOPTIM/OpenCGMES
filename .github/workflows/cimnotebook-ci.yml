@@ -19,7 +19,10 @@ on:
       - "scripts/set-versions.sh"
       - ".github/workflows/cimnotebook-ci.yml"
       - ".github/workflows/cimnotebook-release.yml"
+  # Other branches are tested through their pull request: a push trigger for every branch ran
+  # each pull request commit twice, doubling what CI downloads from Maven Central.
   push:
+    branches: [main]
     paths:
       - "cimnotebook/**"
       - "cimvocabcheck/**"
