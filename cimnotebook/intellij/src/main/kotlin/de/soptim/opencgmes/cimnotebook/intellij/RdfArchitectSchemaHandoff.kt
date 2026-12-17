@@ -37,7 +37,6 @@ import org.eclipse.lsp4j.ExecuteCommandParams
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
-import java.net.CookieManager
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -498,7 +497,7 @@ object RdfArchitectSchemaHandoff {
             HttpClient
                 .newBuilder()
                 .connectTimeout(PROBE_TIMEOUT)
-                .cookieHandler(CookieManager())
+                .cookieHandler(RdfArchitectCookies())
                 .sslContext(CertificateManager.getInstance().sslContext)
                 .build()
 

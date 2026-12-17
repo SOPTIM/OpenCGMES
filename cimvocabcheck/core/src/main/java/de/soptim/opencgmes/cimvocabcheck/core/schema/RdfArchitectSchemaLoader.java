@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.CookieHandler;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -33,9 +34,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.query.DatasetFactory;
@@ -241,6 +246,46 @@ public final class RdfArchitectSchemaLoader {
   }
 
   /**
+   * A {@link CookieManager} that keeps a {@code Secure} cookie an instance set over plain {@code
+   * http}.
+   *
+   * <p>An RDFArchitect set up for embedding marks its session cookie {@code Secure}, also on {@code
+   * http://localhost}, where browsers accept it. A cookie manager never sends a {@code Secure}
+   * cookie back over {@code http}, so every request after the first would land in a new, empty
+   * session, and a snapshot loaded by one would be gone by the next. The instance sent it over
+   * {@code http} itself; it is kept for that same scheme, and still scoped by the manager to the
+   * host that set it — also across redirects, which is why this stays a cookie handler. A cookie
+   * set over {@code https} keeps its {@code Secure} attribute.
+   */
+  static final class SessionCookies extends CookieHandler {
+    private static final Pattern SECURE = Pattern.compile("(?i);\\s*secure\\s*(?=;|$)");
+    private final CookieManager cookies = new CookieManager();
+
+    @Override
+    public Map<String, List<String>> get(URI uri, Map<String, List<String>> requestHeaders)
+        throws IOException {
+      return cookies.get(uri, requestHeaders);
+    }
+
+    @Override
+    public void put(URI uri, Map<String, List<String>> responseHeaders) throws IOException {
+      if (!"http".equalsIgnoreCase(uri.getScheme())) {
+        cookies.put(uri, responseHeaders);
+        return;
+      }
+      var kept = new HashMap<String, List<String>>();
+      responseHeaders.forEach(
+          (name, values) ->
+              kept.put(
+                  name,
+                  name != null && name.toLowerCase(Locale.ROOT).startsWith("set-cookie")
+                      ? values.stream().map(v -> SECURE.matcher(v).replaceAll("")).toList()
+                      : values));
+      cookies.put(uri, kept);
+    }
+  }
+
+  /**
    * The slice of RDFArchitect's REST API this needs. All calls share one session (the {@code
    * RDFA_SESSION_ID} cookie), which is what a loaded snapshot is attached to.
    */
@@ -260,7 +305,7 @@ public final class RdfArchitectSchemaLoader {
               // An instance behind a reverse proxy routinely redirects (http to https, a trailing
               // slash); unfollowed, the redirect body would be parsed as the response.
               .followRedirects(HttpClient.Redirect.NORMAL)
-              .cookieHandler(new CookieManager())
+              .cookieHandler(new SessionCookies())
               .build();
     }
 

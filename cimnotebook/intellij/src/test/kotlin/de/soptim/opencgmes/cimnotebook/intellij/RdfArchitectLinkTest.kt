@@ -199,6 +199,20 @@ class RdfArchitectLinkTest {
     }
 
     @Test
+    fun `a Secure cookie set over http comes back, one set over https never goes over http`() {
+        val secure = mapOf("Set-Cookie" to listOf("RDFA_SESSION_ID=abc; Path=/; Secure; SameSite=None"))
+        val local = RdfArchitectCookies()
+        local.put(java.net.URI("http://localhost:3000/api/session"), secure)
+        assertEquals(
+            listOf("RDFA_SESSION_ID=abc"),
+            local.get(java.net.URI("http://localhost:3000/api/workspaces"), emptyMap())["Cookie"],
+        )
+        val hosted = RdfArchitectCookies()
+        hosted.put(java.net.URI("https://host/api/session"), secure)
+        assertTrue(hosted.get(java.net.URI("http://host/api/workspaces"), emptyMap())["Cookie"].isNullOrEmpty())
+    }
+
+    @Test
     fun `a term's local name is what a chooser shows`() {
         assertEquals(
             "ACLineSegment",

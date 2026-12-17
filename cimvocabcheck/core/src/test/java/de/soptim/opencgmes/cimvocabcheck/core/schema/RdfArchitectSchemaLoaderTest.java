@@ -32,10 +32,12 @@ import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfArchitectSchemaLoader.Rd
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -46,6 +48,11 @@ import org.junit.Test;
  * as {@code {name, keyword, versionIris}} objects, a workspace change log as a list of {@code
  * {changeId, undone}} entries newest first, schema content as Turtle, and workspaces that only
  * appear once their snapshot has been loaded into the session.
+ *
+ * <p>Sessions are modelled as the real backend keeps them: a request without a session cookie gets
+ * a new session, announced in a {@code Secure; SameSite=None} cookie — how an instance set up for
+ * embedding sends it, also over plain {@code http} — and a loaded snapshot exists only in the
+ * session that loaded it.
  */
 public class RdfArchitectSchemaLoaderTest {
 
@@ -80,7 +87,11 @@ public class RdfArchitectSchemaLoaderTest {
   private HttpServer server;
   private final List<String> requested = new ArrayList<>();
   private final List<String> cookies = new ArrayList<>();
-  private boolean snapshotLoaded;
+
+  /** The session the snapshot was loaded into, or {@code null} while it was not. */
+  private String snapshotSession;
+
+  private int sessionsHandedOut;
   private String changeId = "";
   private boolean undone;
 
@@ -118,12 +129,20 @@ public class RdfArchitectSchemaLoaderTest {
     }
     // A borrowed session sees the live workspace; a session of the loader's own sees only what it
     // loaded itself — which is how the real backend behaves.
-    boolean borrowed = cookie != null && cookie.contains(SESSION);
+    String session = sessionOf(cookie);
+    if (session == null) {
+      session = "own-" + ++sessionsHandedOut;
+      exchange
+          .getResponseHeaders()
+          .add("Set-Cookie", "RDFA_SESSION_ID=" + session + "; Path=/; Secure; SameSite=None");
+    }
+    boolean borrowed = SESSION.equals(session);
     if (path.equals("/api/snapshots/" + TOKEN)) {
-      snapshotLoaded = true;
+      snapshotSession = session;
       respond(exchange, 200, "loaded");
     } else if (path.equals("/api/workspaces")) {
-      String name = borrowed ? LIVE_WORKSPACE : snapshotLoaded ? SNAPSHOT_WORKSPACE : null;
+      String name =
+          borrowed ? LIVE_WORKSPACE : session.equals(snapshotSession) ? SNAPSHOT_WORKSPACE : null;
       respond(
           exchange,
           200,
@@ -147,6 +166,19 @@ public class RdfArchitectSchemaLoaderTest {
     } else {
       respond(exchange, 404, "");
     }
+  }
+
+  private static String sessionOf(String cookie) {
+    if (cookie == null) {
+      return null;
+    }
+    for (String pair : cookie.split(";")) {
+      String[] kv = pair.trim().split("=", 2);
+      if (kv.length == 2 && kv[0].equals("RDFA_SESSION_ID")) {
+        return kv[1];
+      }
+    }
+    return null;
   }
 
   private static void respond(HttpExchange exchange, int status, String body) throws IOException {
@@ -234,6 +266,34 @@ public class RdfArchitectSchemaLoaderTest {
         "a redo restores the stamp it undid",
         edited,
         RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION));
+  }
+
+  /**
+   * A {@code Secure} session cookie an instance sets over plain {@code http} — how one set up for
+   * embedding answers on {@code http://localhost} — comes back on the next request; one set over
+   * {@code https} still never travels over {@code http}.
+   */
+  @Test
+  public void keepsASecureCookieOnlyForTheSchemeThatSetIt() throws IOException {
+    var cookies = new RdfArchitectSchemaLoader.SessionCookies();
+    Map<String, List<String>> secure =
+        Map.of("Set-Cookie", List.of("RDFA_SESSION_ID=abc; Path=/; Secure; SameSite=None"));
+
+    cookies.put(URI.create("http://localhost:3000/api/session"), secure);
+    assertEquals(
+        List.of("RDFA_SESSION_ID=abc"),
+        cookies.get(URI.create("http://localhost:3000/api/workspaces"), Map.of()).get("Cookie"));
+
+    var overHttps = new RdfArchitectSchemaLoader.SessionCookies();
+    overHttps.put(URI.create("https://host/api/session"), secure);
+    assertTrue(
+        overHttps
+            .get(URI.create("http://host/api/workspaces"), Map.of())
+            .getOrDefault("Cookie", List.of())
+            .isEmpty());
+    assertEquals(
+        List.of("RDFA_SESSION_ID=abc"),
+        overHttps.get(URI.create("https://host/api/workspaces"), Map.of()).get("Cookie"));
   }
 
   @Test
