@@ -57,6 +57,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           token: ${{ secrets.RENOVATE_AUTOFIX_TOKEN || github.token }}
 
+      # Unlike the CI workflows, this job builds the Renovate branch itself rather than the merge
+      # commit it runs from, and a branch cut before .github/maven-settings.xml existed lacks the
+      # file: Maven refuses to start with a missing -gs file. Take it from the merge commit, and
+      # keep it outside the working tree so the commit below never sees it.
+      - name: Fetch the CI Maven settings
+        run: |
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git show "${GITHUB_SHA}:.github/maven-settings.xml" > "${RUNNER_TEMP}/maven-settings.xml"
+
       - name: Setup Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -90,6 +99,16 @@ jobs:
       - name: Regenerate SBOMs + enforce license allow-list
         env:
           GRADLE: gradle
+          # Every mvn call resolves through Google's mirror of Maven Central. Central throttles by
+          # IP address, and runners share theirs with all of GitHub Actions, so builds failed with
+          # "429 Too Many Requests". Passed as global settings (-gs), so the user settings
+          # setup-java writes still apply. A download that fails anyway is retried six times
+          # instead of three, with a growing backoff; Maven 3.9 reads the first key, Maven 4 the
+          # second.
+          MAVEN_ARGS: >-
+            -gs ${{ runner.temp }}/maven-settings.xml
+            -Daether.connector.http.retryHandler.count=6
+            -Daether.transport.http.retryHandler.count=6
         run: bash scripts/generate-sbom.sh maven vscode intellij
 
       - name: Commit and push regenerated SBOMs
