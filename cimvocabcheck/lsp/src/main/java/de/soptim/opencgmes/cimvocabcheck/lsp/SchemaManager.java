@@ -120,6 +120,9 @@ final class SchemaManager {
   private final AtomicReference<Map<Node, Collection<VersionIri>>> namedGraphRef =
       new AtomicReference<>(Map.of());
 
+  /** Whether the primary workspace schema was read from RDFArchitect, through the connection. */
+  private volatile boolean primaryFromRdfArchitect;
+
   /** Profile → schema graph of the primary workspace schema; empty for a file-backed one. */
   private final AtomicReference<Map<VersionIri, String>> profileGraphsRef =
       new AtomicReference<>(Map.of());
@@ -618,7 +621,7 @@ final class SchemaManager {
             generation,
             () -> {
               if (key.equals(primaryConfigKey)) {
-                publishPrimary(loaded);
+                publishPrimary(loaded, true);
               } else {
                 workspaceSchemaCache.put(key, loaded);
               }
@@ -762,7 +765,7 @@ final class SchemaManager {
       EndpointSchema es =
           RdfArchitectSchemaLoader.load(source, REMOTE_TIMEOUT, sessionFor(source, connection));
       if (!es.hasSchema()) {
-        // Unlike a failed read, this is an answer: the dataset holds no schema any more.
+        // Unlike a failed read, this is an answer: the workspace holds no schema any more.
         if (ifCurrent(
             generation,
             () -> {
@@ -832,15 +835,15 @@ final class SchemaManager {
     }
   }
 
-  // ---- Live RDFArchitect datasets ----------------------------------------------------------
+  // ---- Live RDFArchitect workspaces ----------------------------------------------------------
 
   /**
    * The RDFArchitect window an editor has connected, if any.
    *
-   * <p>Datasets live in a browser session, so reading the model as it is being edited means
+   * <p>Workspaces live in a browser session, so reading the model as it is being edited means
    * borrowing that session: the embedded app hands its session id to the editor, the editor hands
    * it here, and schema fetches carry it. Without a connection only snapshots and full URLs resolve
-   * — a bare dataset name has no instance to look in.
+   * — a bare workspace name has no instance to look in.
    *
    * @param url the instance's base URL
    * @param sessionId the value of that window's session cookie
@@ -852,7 +855,7 @@ final class SchemaManager {
   /**
    * Counts RDFArchitect connection changes. A load records the generation it started in, and
    * publishes what it read only while that generation is still current — a load that was running
-   * when the connection changed read another session's datasets. Changed, and checked against
+   * when the connection changed read another session's workspaces. Changed, and checked against
    * publishing, under {@link #rdfArchitectLock}, so no publish can slip in between a change and the
    * clearing of the caches that goes with it.
    */
@@ -870,15 +873,15 @@ final class SchemaManager {
   private final Map<Path, String> rdfArchitectRefCache = new ConcurrentHashMap<>();
 
   /**
-   * How long a live dataset is served from cache before its change log is checked again. Long
+   * How long a live workspace is served from cache before its change log is checked again. Long
    * enough that a burst of keystrokes does not poll RDFArchitect, short enough that an edit made
    * over there shows up while the user is still looking at the query. Shortened by tests.
    */
   static volatile Duration liveCheckInterval = Duration.ofSeconds(3);
 
   /**
-   * A cached schema read from a live dataset, with the change stamp it had when it was read and the
-   * earliest time to look for edits again.
+   * A cached schema read from a live workspace, with the change stamp it had when it was read and
+   * the earliest time to look for edits again.
    */
   private static final class LiveSource {
     private final RdfArchitectSource source;
@@ -913,7 +916,7 @@ final class SchemaManager {
   /**
    * Connects (or, with a {@code null} session, disconnects) the RDFArchitect window an editor is
    * showing. Everything read from RDFArchitect is dropped, since a different session sees different
-   * datasets, and open documents are revalidated against the new connection.
+   * workspaces, and open documents are revalidated against the new connection.
    */
   void connectRdfArchitect(String url, String sessionId) {
     RdfArchitectConnection connection =
@@ -925,6 +928,11 @@ final class SchemaManager {
       return;
     }
     forgetRdfArchitectSchemas();
+    if (primaryFromRdfArchitect) {
+      // Read through the previous session: until the reload has read it again through this one,
+      // the workspace has no schema, rather than another session's.
+      publishPrimary(noSchemaWorkspace(checkStdVocabRef.get()));
+    }
     LOG.info(
         "RDFArchitect connection {}",
         connection == null ? "cleared" : "set to " + connection.url());
@@ -941,8 +949,8 @@ final class SchemaManager {
    * Where a document's schema comes from, when it comes from RDFArchitect.
    *
    * @param ref the reference as written, in the directive or the config
-   * @param source the instance and dataset it resolves to, or {@code null} when it cannot be
-   *     resolved here — a bare dataset name with no window connected names an instance only the
+   * @param source the instance and workspace it resolves to, or {@code null} when it cannot be
+   *     resolved here — a bare workspace name with no window connected names an instance only the
    *     editor knows about
    */
   record RdfArchitectRef(String ref, RdfArchitectSource source) {}
@@ -982,7 +990,7 @@ final class SchemaManager {
       String base = connection == null ? null : connection.url();
       return Optional.of(new RdfArchitectRef(ref, RdfArchitectSource.parse(ref, base)));
     } catch (IllegalArgumentException e) {
-      // A bare dataset name with no window connected: which instance holds it is the editor's to
+      // A bare workspace name with no window connected: which instance holds it is the editor's to
       // say, not ours.
       return Optional.of(new RdfArchitectRef(ref, null));
     }
@@ -1021,13 +1029,16 @@ final class SchemaManager {
 
   /**
    * Drops everything read from RDFArchitect, when the connection changes — another session holds
-   * different datasets — and on every reload, after which a config may name another dataset or none
-   * at all. Loads still running were started for what came before: they no longer publish what they
-   * read, and their claims are released so the loads for what is current can start straight away.
+   * different workspaces — and on every reload, after which a config may name another workspace or
+   * none at all. Loads still running were started for what came before: they no longer publish what
+   * they read, and their claims are released so the loads for what is current can start straight
+   * away.
+   *
+   * @return the generation loads started from now on belong to
    */
-  private void forgetRdfArchitectSchemas() {
+  private long forgetRdfArchitectSchemas() {
     synchronized (rdfArchitectLock) {
-      rdfArchitectGeneration.incrementAndGet();
+      final long generation = rdfArchitectGeneration.incrementAndGet();
       liveSources.clear();
       endpointCache.keySet().removeIf(key -> key.startsWith(RdfArchitectDirective.SCHEME));
       failedEndpoints.keySet().removeIf(key -> key.startsWith(RdfArchitectDirective.SCHEME));
@@ -1036,6 +1047,7 @@ final class SchemaManager {
           .removeIf(
               key -> key.startsWith(RdfArchitectDirective.SCHEME) || key.startsWith(CONFIG_KEY));
       workspaceSchemaCache.clear();
+      return generation;
     }
   }
 
@@ -1091,7 +1103,7 @@ final class SchemaManager {
    * instance that session belongs to.
    *
    * <p>A session id is a credential for one instance. A config may name another instance outright
-   * ({@code "rdfArchitect": "https://other/?dataset=x"}), and sending the editor's session there
+   * ({@code "rdfArchitect": "https://other/?workspace=x"}), and sending the editor's session there
    * would hand it to a host that has no business seeing it — and could not use it anyway.
    */
   private static String sessionFor(RdfArchitectSource source, RdfArchitectConnection connection) {
@@ -1362,8 +1374,9 @@ final class SchemaManager {
   private void loadSync(Path root) {
     // Endpoint schemas and per-config schemas are cached for the session; drop them on reload so
     // a strictness change propagates and any transient load failures get retried. RDFArchitect
-    // loads still running were started for the config as it was, and must not land afterwards.
-    forgetRdfArchitectSchemas();
+    // loads still running were started for the config as it was, and must not land afterwards —
+    // and nor may this one once a connection change or a later reload has superseded it.
+    final long generation = forgetRdfArchitectSchemas();
     endpointCache.clear();
     failedEndpoints.clear();
     workspaceSchemaCache.clear();
@@ -1372,11 +1385,14 @@ final class SchemaManager {
     Optional<Path> configFile = ConfigLoader.discoverFile(root);
     primaryConfigKey = configFile.map(Path::toString).orElse(null);
     try {
+      CimvocabcheckConfig config =
+          configFile.isPresent() ? ConfigLoader.load(configFile.get()) : null;
       WorkspaceSchema primary =
-          configFile.isPresent()
-              ? buildSchemaForConfig(configFile.get(), ConfigLoader.load(configFile.get()))
-              : noSchemaWorkspace();
-      publishPrimary(primary);
+          config != null ? buildSchemaForConfig(configFile.get(), config) : noSchemaWorkspace();
+      boolean fromRdfArchitect = config != null && namesRdfArchitect(config);
+      if (!ifCurrent(generation, () -> publishPrimary(primary, fromRdfArchitect))) {
+        return;
+      }
 
       if (primary.api() == null) {
         LOG.info(
@@ -1397,13 +1413,21 @@ final class SchemaManager {
     } catch (Exception e) {
       LOG.error("Failed to load schema: {}", e.getMessage(), e);
       notify(MessageType.Error, "CIMVocabCheck: schema load failed — " + e.getMessage());
-      apiRef.set(null);
-      defRef.set(null);
-      namedGraphRef.set(Map.of());
-      profileGraphsRef.set(Map.of());
       // Preserve the config's standard-vocabulary flag so the syntax-only fallback honours it.
-      checkStdVocabRef.set(configFile.map(SchemaManager::readCheckStandardVocab).orElse(true));
+      boolean checkStd = configFile.map(SchemaManager::readCheckStandardVocab).orElse(true);
+      ifCurrent(generation, () -> publishPrimary(noSchemaWorkspace(checkStd), false));
     }
+  }
+
+  /**
+   * Makes {@code primary} the schema of the workspace-root config.
+   *
+   * @param fromRdfArchitect whether it was read from RDFArchitect, and so belongs to the connection
+   *     it was read through
+   */
+  private void publishPrimary(WorkspaceSchema primary, boolean fromRdfArchitect) {
+    publishPrimary(primary);
+    primaryFromRdfArchitect = fromRdfArchitect;
   }
 
   /** Makes {@code primary} the schema of the workspace-root config. */
@@ -1452,9 +1476,10 @@ final class SchemaManager {
    * the model as it is curated there.
    *
    * <p>This is a network load on the schema-loading thread, like the primary file load. A bare
-   * dataset name is read from the connected RDFArchitect window (see {@link #connectRdfArchitect}),
-   * so the workspace validates against the model as it is being edited; connecting or disconnecting
-   * rebuilds it. There is no definition index — the terms have no backing source file to jump to.
+   * workspace name is read from the connected RDFArchitect window (see {@link
+   * #connectRdfArchitect}), so the configuration validates against the model as it is being edited;
+   * connecting or disconnecting rebuilds it. There is no definition index — the terms have no
+   * backing source file to jump to.
    */
   private WorkspaceSchema buildSchemaFromRdfArchitect(
       CimvocabcheckConfig config, Path configFile, boolean quietLoad) {
@@ -1481,16 +1506,9 @@ final class SchemaManager {
     if (es == null) {
       return Optional.empty();
     }
-    if (!es.hasSchema()) {
-      notify(
-          MessageType.Warning,
-          "CIMVocabCheck: RDFArchitect "
-              + source.describe()
-              + " "
-              + describeNoSchema(es)
-              + " — validating SPARQL syntax only.");
-      return Optional.of(noSchemaWorkspace(config.checkStandardVocabulary()));
-    }
+    // Watched whether or not it holds a schema yet: a profile imported into an empty workspace is
+    // an
+    // edit like any other, and must not wait for a reload to be noticed.
     ifCurrent(
         generation,
         () ->
@@ -1500,6 +1518,18 @@ final class SchemaManager {
                 connection,
                 stamp,
                 () -> refreshConfigSchemaAsync(configFile)));
+    if (!es.hasSchema()) {
+      if (!quietLoad) {
+        notify(
+            MessageType.Warning,
+            "CIMVocabCheck: RDFArchitect "
+                + source.describe()
+                + " "
+                + describeNoSchema(es)
+                + " — validating SPARQL syntax only.");
+      }
+      return Optional.of(noSchemaWorkspace(config.checkStandardVocabulary()));
+    }
     reportRdfArchitectLoaded(source, es, quietLoad);
     return Optional.of(assembleFromEndpoint(config, es));
   }

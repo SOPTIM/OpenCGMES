@@ -41,20 +41,18 @@ import org.junit.Before;
 import org.junit.Test;
 
 /**
- * Tests the RDFArchitect schema source against a stub of its REST API, wired to the shapes the real
- * one serves: workspaces as {@code {name, prefixes, readOnly}} objects, graph lists as {@code
- * {keyword, uri}} objects, a change log as {@code {undoHistory, redoHistory}}, graph content as
- * Turtle, and workspaces that only appear once their snapshot has been loaded into the session.
- *
- * <p>Older instances served the first three as bare strings, top-level {@code {prefix, suffix}}
- * pairs and a bare array; {@link #readsTheShapesOlderInstancesServe()} holds the loader to both.
+ * Tests the RDFArchitect schema source against a stub of the public REST API of RDFArchitect 2.0,
+ * wired to the shapes it serves: workspaces as {@code {name, readOnly, prefixes}} objects, schemas
+ * as {@code {name, keyword, versionIris}} objects, a workspace change log as a list of {@code
+ * {changeId, undone}} entries newest first, schema content as Turtle, and workspaces that only
+ * appear once their snapshot has been loaded into the session.
  */
 public class RdfArchitectSchemaLoaderTest {
 
   private static final String TOKEN = "ffPKWuq2hw8WKBRn5VwEOA";
   private static final String SESSION = "4CD09ADDD8817D3369A57E60A9FDC506";
-  private static final String GRAPH = "http://graph#Equipment";
-  private static final String SNAPSHOT_DATASET = "SNAPSHOT_profiles_" + TOKEN;
+  private static final String SCHEMA = "Equipment";
+  private static final String SNAPSHOT_WORKSPACE = "SNAPSHOT_profiles_" + TOKEN;
 
   /** A minimal CGMES-3.0-shaped profile: one ontology, one class, one attribute. */
   private static final String TURTLE =
@@ -84,15 +82,13 @@ public class RdfArchitectSchemaLoaderTest {
   private final List<String> cookies = new ArrayList<>();
   private boolean snapshotLoaded;
   private String changeId = "";
+  private boolean undone;
 
-  /** The local part of the one graph the stub serves; a test gives it a space. */
-  private String suffix = "Equipment";
+  /** The name of the one schema the stub serves; a test gives it a space. */
+  private String schemaName = SCHEMA;
 
   /** The workspace a borrowed session can see, as opposed to the snapshot one. */
-  private static final String LIVE_DATASET = "live";
-
-  /** Serve the shapes RDFArchitect used before workspaces became objects. */
-  private boolean legacyShapes;
+  private static final String LIVE_WORKSPACE = "live";
 
   @Before
   public void setUp() throws IOException {
@@ -113,7 +109,7 @@ public class RdfArchitectSchemaLoaderTest {
   private void dispatch(HttpExchange exchange) throws IOException {
     // getPath() is already percent-decoded, and that is all a server does to a path: a '+' in one
     // stays a plus. Decoding again (URLDecoder) would turn it into a space and hide a form-encoded
-    // segment, which is exactly the bug graphsWithSpacesAreFetchedByName guards.
+    // segment, which is exactly the bug schemasWithSpacesAreFetchedByName guards.
     String path = exchange.getRequestURI().getPath();
     requested.add(path);
     String cookie = exchange.getRequestHeaders().getFirst("Cookie");
@@ -126,41 +122,31 @@ public class RdfArchitectSchemaLoaderTest {
     if (path.equals("/api/snapshots/" + TOKEN)) {
       snapshotLoaded = true;
       respond(exchange, 200, "loaded");
-    } else if (path.equals("/api/datasets")) {
-      String name = borrowed ? LIVE_DATASET : snapshotLoaded ? SNAPSHOT_DATASET : null;
-      respond(exchange, 200, name == null ? "[]" : workspaceListing(name));
-    } else if (path.endsWith("/graphs")) {
-      respond(exchange, 200, graphListing());
-    } else if (path.endsWith("/graphs/http://graph#" + suffix + "/content")) {
-      // The graph URI has to arrive exactly as it was served above: a form-encoded space would
-      // reach a server as a literal '+', and no graph is named that.
+    } else if (path.equals("/api/workspaces")) {
+      String name = borrowed ? LIVE_WORKSPACE : snapshotLoaded ? SNAPSHOT_WORKSPACE : null;
+      respond(
+          exchange,
+          200,
+          name == null ? "[]" : "[{\"name\":\"" + name + "\",\"readOnly\":false,\"prefixes\":[]}]");
+    } else if (path.endsWith("/schemas")) {
+      respond(
+          exchange,
+          200,
+          "[{\"name\":\""
+              + schemaName
+              + "\",\"keyword\":\"EQ\",\"versionIris\":"
+              + "[\"http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0\"]}]");
+    } else if (path.endsWith("/schemas/" + schemaName + "/content")) {
+      // The schema name has to arrive exactly as it was served above: a form-encoded space would
+      // reach a server as a literal '+', and no schema is named that.
       respond(exchange, 200, TURTLE);
     } else if (path.endsWith("/changes")) {
-      respond(exchange, 200, changeLog());
+      String entry =
+          "{\"changeId\":\"" + changeId + "\",\"timestamp\":\"t\",\"undone\":" + undone + "}";
+      respond(exchange, 200, changeId.isEmpty() ? "[]" : "[" + entry + "]");
     } else {
       respond(exchange, 404, "");
     }
-  }
-
-  /** The workspace listing: objects with a {@code name}, or bare strings on an older instance. */
-  private String workspaceListing(String name) {
-    return legacyShapes
-        ? "[\"" + name + "\"]"
-        : "[{\"name\":\"" + name + "\",\"prefixes\":[],\"readOnly\":false}]";
-  }
-
-  /** The graph listing: the URI nested under {@code uri}, or at the top level on an older one. */
-  private String graphListing() {
-    String uri = "\"prefix\":\"http://graph#\",\"suffix\":\"" + suffix + "\"";
-    return legacyShapes ? "[{" + uri + "}]" : "[{\"keyword\":\"EQ\",\"uri\":{" + uri + "}}]";
-  }
-
-  /** The change log: wrapped in {@code undoHistory}, or a bare array on an older instance. */
-  private String changeLog() {
-    String entries = changeId.isEmpty() ? "" : "{\"changeId\":\"" + changeId + "\"}";
-    return legacyShapes
-        ? "[" + entries + "]"
-        : "{\"undoHistory\":[" + entries + "],\"redoHistory\":[]}";
   }
 
   private static void respond(HttpExchange exchange, int status, String body) throws IOException {
@@ -181,7 +167,7 @@ public class RdfArchitectSchemaLoaderTest {
 
     assertTrue(schema.hasSchema());
     assertNotNull(schema.index());
-    assertEquals(List.of(GRAPH), schema.schemaGraphNames());
+    assertEquals(List.of(SCHEMA), schema.schemaGraphNames());
   }
 
   @Test
@@ -189,7 +175,7 @@ public class RdfArchitectSchemaLoaderTest {
     load(baseUrl() + "/?snapshot=" + TOKEN);
 
     assertEquals("/api/snapshots/" + TOKEN, requested.get(0));
-    assertTrue(requested.contains("/api/datasets/" + SNAPSHOT_DATASET + "/graphs"));
+    assertTrue(requested.contains("/api/workspaces/" + SNAPSHOT_WORKSPACE + "/schemas"));
   }
 
   @Test
@@ -203,7 +189,7 @@ public class RdfArchitectSchemaLoaderTest {
   public void reportsAWorkspaceTheSessionCannotSee() {
     RdfArchitectException e =
         assertThrows(
-            RdfArchitectException.class, () -> load(baseUrl() + "/?dataset=not-in-this-session"));
+            RdfArchitectException.class, () -> load(baseUrl() + "/?workspace=not-in-this-session"));
 
     assertTrue(e.getMessage(), e.getMessage().contains("workspaces belong to a session"));
   }
@@ -220,32 +206,33 @@ public class RdfArchitectSchemaLoaderTest {
             RdfArchitectException.class,
             () ->
                 RdfArchitectSchemaLoader.load(
-                    RdfArchitectSource.parse(baseUrl() + "/?dataset=not-the-live-one"),
+                    RdfArchitectSource.parse(baseUrl() + "/?workspace=not-the-live-one"),
                     Duration.ofSeconds(10),
                     SESSION));
 
-    assertTrue(e.getMessage(), e.getMessage().contains("[" + LIVE_DATASET + "]"));
+    assertTrue(e.getMessage(), e.getMessage().contains("[" + LIVE_WORKSPACE + "]"));
   }
 
   /**
-   * The listings grew objects around what used to be plain values. The loader still reads the older
-   * shapes, so an extension keeps working against an instance that has not been updated yet.
+   * An undo or redo flips {@code undone} and leaves the newest {@code changeId} as it was, so a
+   * stamp taken from the {@code changeId} alone would miss it; RDFArchitect's public API says to
+   * compare both.
    */
   @Test
-  public void readsTheShapesOlderInstancesServe() {
-    legacyShapes = true;
-    var source = RdfArchitectSource.parse(baseUrl() + "/?dataset=" + LIVE_DATASET);
-
-    EndpointSchema schema = RdfArchitectSchemaLoader.load(source, Duration.ofSeconds(10), SESSION);
-
-    assertTrue(schema.hasSchema());
-    assertEquals(List.of(GRAPH), schema.schemaGraphNames());
-
-    String before = RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION);
+  public void anUndoMovesTheChangeStamp() {
+    var source = RdfArchitectSource.parse(baseUrl() + "/?workspace=" + LIVE_WORKSPACE);
     changeId = "9f1c1c1e-0000-4000-8000-000000000002";
-    assertNotEquals(
-        "an edit must move the stamp on an older instance too",
-        before,
+    String edited = RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION);
+
+    undone = true;
+    String undoneStamp =
+        RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION);
+    undone = false;
+
+    assertNotEquals("an undo must move the stamp", edited, undoneStamp);
+    assertEquals(
+        "a redo restores the stamp it undid",
+        edited,
         RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION));
   }
 
@@ -266,7 +253,7 @@ public class RdfArchitectSchemaLoaderTest {
   public void readsALiveDatasetThroughABorrowedSession() {
     EndpointSchema schema =
         RdfArchitectSchemaLoader.load(
-            RdfArchitectSource.parse(baseUrl() + "/?dataset=" + LIVE_DATASET),
+            RdfArchitectSource.parse(baseUrl() + "/?workspace=" + LIVE_WORKSPACE),
             Duration.ofSeconds(10),
             SESSION);
 
@@ -294,7 +281,7 @@ public class RdfArchitectSchemaLoaderTest {
 
   @Test
   public void changeStampFollowsTheChangeLog() {
-    var source = RdfArchitectSource.parse(baseUrl() + "/?dataset=" + LIVE_DATASET);
+    var source = RdfArchitectSource.parse(baseUrl() + "/?workspace=" + LIVE_WORKSPACE);
 
     String before = RdfArchitectSchemaLoader.changeStamp(source, Duration.ofSeconds(10), SESSION);
     changeId = "9f1c1c1e-0000-4000-8000-000000000001";
@@ -311,28 +298,28 @@ public class RdfArchitectSchemaLoaderTest {
         RdfArchitectException.class,
         () ->
             RdfArchitectSchemaLoader.changeStamp(
-                RdfArchitectSource.parse("http://127.0.0.1:1/?dataset=nope"),
+                RdfArchitectSource.parse("http://127.0.0.1:1/?workspace=nope"),
                 Duration.ofSeconds(2),
                 null));
   }
 
   /**
-   * Graphs are named after the files they were imported from, so a space in one is ordinary. Form
+   * Schemas are named after the files they were imported from, so a space in one is ordinary. Form
    * encoding would write it as {@code +}, which a server reads as a literal plus and cannot
    * resolve.
    */
   @Test
-  public void graphsWithSpacesAreFetchedByName() {
-    suffix = "EQ Profile";
+  public void schemasWithSpacesAreFetchedByName() {
+    schemaName = "EQ Profile";
 
     EndpointSchema schema =
         RdfArchitectSchemaLoader.load(
-            RdfArchitectSource.parse(baseUrl() + "/?dataset=" + LIVE_DATASET),
+            RdfArchitectSource.parse(baseUrl() + "/?workspace=" + LIVE_WORKSPACE),
             Duration.ofSeconds(10),
             SESSION);
 
     assertTrue(schema.hasSchema());
-    assertEquals(List.of("http://graph#EQ Profile"), schema.schemaGraphNames());
+    assertEquals(List.of("EQ Profile"), schema.schemaGraphNames());
   }
 
   @Test
@@ -398,7 +385,7 @@ public class RdfArchitectSchemaLoaderTest {
     RdfArchitectSource source = RdfArchitectSource.parse("cgmes-3.0", "http://host:3000/");
 
     assertEquals("http://host:3000", source.baseUrl());
-    assertEquals("cgmes-3.0", source.dataset());
+    assertEquals("cgmes-3.0", source.workspace());
     assertNull(source.snapshot());
   }
 
@@ -414,7 +401,7 @@ public class RdfArchitectSchemaLoaderTest {
   public void loadsTheSnapshotBehindASnapshotDatasetName() {
     // The name a loaded snapshot has in the address bar — what a user copies into a config. It
     // exists only in sessions that loaded that snapshot, so the token has to be recovered from it.
-    EndpointSchema schema = load(baseUrl() + "/?dataset=" + SNAPSHOT_DATASET);
+    EndpointSchema schema = load(baseUrl() + "/?workspace=" + SNAPSHOT_WORKSPACE);
 
     assertTrue(schema.hasSchema());
     assertTrue(requested.contains("/api/snapshots/" + TOKEN));
@@ -422,10 +409,10 @@ public class RdfArchitectSchemaLoaderTest {
 
   @Test
   public void aBareSnapshotDatasetNameAlsoLoadsIt() {
-    RdfArchitectSource source = RdfArchitectSource.parse(SNAPSHOT_DATASET, baseUrl());
+    RdfArchitectSource source = RdfArchitectSource.parse(SNAPSHOT_WORKSPACE, baseUrl());
 
     assertEquals(TOKEN, source.snapshot());
-    assertEquals(SNAPSHOT_DATASET, source.dataset());
+    assertEquals(SNAPSHOT_WORKSPACE, source.workspace());
     assertTrue(RdfArchitectSchemaLoader.load(source, Duration.ofSeconds(10), SESSION).hasSchema());
     assertTrue(
         "a snapshot must not be loaded into the borrowed session",
@@ -471,9 +458,10 @@ public class RdfArchitectSchemaLoaderTest {
     assertEquals("http://host:3000", snapshot.baseUrl());
     assertEquals("abc", snapshot.snapshot());
 
-    RdfArchitectSource dataset = RdfArchitectSource.parse("https://host/rdfa/mainpage?dataset=eq");
+    RdfArchitectSource dataset =
+        RdfArchitectSource.parse("https://host/rdfa/mainpage?workspace=eq");
     assertEquals("https://host/rdfa", dataset.baseUrl());
-    assertEquals("eq", dataset.dataset());
+    assertEquals("eq", dataset.workspace());
   }
 
   @Test

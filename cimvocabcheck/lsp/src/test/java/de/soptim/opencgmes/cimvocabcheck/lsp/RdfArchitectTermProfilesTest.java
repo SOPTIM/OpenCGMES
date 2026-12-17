@@ -20,6 +20,7 @@ package de.soptim.opencgmes.cimvocabcheck.lsp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -52,13 +53,13 @@ import org.junit.rules.TemporaryFolder;
 public class RdfArchitectTermProfilesTest {
 
   private static final String SESSION = "9E77B4B8B9B34B0E90C77C0C0E4E8F11";
-  private static final String DATASET = "cgmes-3.0";
+  private static final String WORKSPACE = "cgmes-3.0";
   private static final String CIM = "http://iec.ch/TC57/CIM100#";
   private static final String DOC_URI = "file:///queries/live.rq";
 
   private static final String QUERY =
       "# [rdfarchitect="
-          + DATASET
+          + WORKSPACE
           + "]\n"
           + "PREFIX cim: <"
           + CIM
@@ -66,11 +67,11 @@ public class RdfArchitectTermProfilesTest {
           + "SELECT * WHERE { ?s a cim:Breaker ; a cim:TopologicalNode }\n";
 
   /** Two graphs: the shared class is in both, the other class in one. */
-  private static final Map<String, String> GRAPHS =
+  private static final Map<String, String> SCHEMAS =
       Map.of(
-          "http://graph#EQ",
+          "EQ profile",
           profile("http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0", "EQ", "Breaker"),
-          "http://graph#TP",
+          "TP",
           profile("http://iec.ch/TC57/ns/CIM/Topology-EU/3.0", "TP", "Breaker", "TopologicalNode"));
 
   private static String profile(String versionIri, String keyword, String... classes) {
@@ -133,16 +134,14 @@ public class RdfArchitectTermProfilesTest {
   private void dispatch(HttpExchange exchange) throws IOException {
     String path = URLDecoder.decode(exchange.getRequestURI().getPath(), StandardCharsets.UTF_8);
     String body;
-    if (path.equals("/api/datasets")) {
-      body = "[{\"name\":\"" + DATASET + "\",\"prefixes\":[],\"readOnly\":false}]";
-    } else if (path.endsWith("/graphs")) {
-      body =
-          "[{\"keyword\":\"EQ\",\"uri\":{\"prefix\":\"http://graph#\",\"suffix\":\"EQ\"}},"
-              + "{\"keyword\":\"TP\",\"uri\":{\"prefix\":\"http://graph#\",\"suffix\":\"TP\"}}]";
+    if (path.equals("/api/workspaces")) {
+      body = "[{\"name\":\"" + WORKSPACE + "\",\"readOnly\":false,\"prefixes\":[]}]";
+    } else if (path.endsWith("/schemas")) {
+      body = "[{\"name\":\"EQ profile\",\"keyword\":\"EQ\"},{\"name\":\"TP\",\"keyword\":\"TP\"}]";
     } else if (path.endsWith("/content")) {
-      body = GRAPHS.get(graphOf(path));
+      body = SCHEMAS.get(schemaOf(path));
     } else if (path.endsWith("/changes")) {
-      body = "{\"undoHistory\":[],\"redoHistory\":[]}";
+      body = "[]";
     } else {
       body = null;
     }
@@ -153,9 +152,9 @@ public class RdfArchitectTermProfilesTest {
     }
   }
 
-  /** The graph name out of {@code /api/datasets/<ds>/graphs/<graph>/content}. */
-  private static String graphOf(String path) {
-    String rest = path.substring(path.indexOf("/graphs/") + "/graphs/".length());
+  /** The schema name out of {@code /api/workspaces/<ws>/schemas/<schema>/content}. */
+  private static String schemaOf(String path) {
+    String rest = path.substring(path.indexOf("/schemas/") + "/schemas/".length());
     return rest.substring(0, rest.lastIndexOf("/content"));
   }
 
@@ -201,9 +200,9 @@ public class RdfArchitectTermProfilesTest {
     assertEquals(2, profiles.size());
     // Sorted by version IRI, so the same profile is offered first on every run.
     assertEquals("CoreEquipment-EU/3.0", profiles.get(0).get("label"));
-    assertEquals("http://graph#EQ", profiles.get(0).get("graph"));
+    assertEquals("EQ profile", profiles.get(0).get("schema"));
     assertEquals("Topology-EU/3.0", profiles.get(1).get("label"));
-    assertEquals("http://graph#TP", profiles.get(1).get("graph"));
+    assertEquals("TP", profiles.get(1).get("schema"));
   }
 
   @Test
@@ -211,7 +210,7 @@ public class RdfArchitectTermProfilesTest {
     List<Map<String, Object>> profiles = profilesOf(terms(), CIM + "TopologicalNode");
 
     assertEquals(1, profiles.size());
-    assertEquals("http://graph#TP", profiles.get(0).get("graph"));
+    assertEquals("TP", profiles.get(0).get("schema"));
   }
 
   /**
@@ -223,7 +222,7 @@ public class RdfArchitectTermProfilesTest {
     File root = tmp.newFolder("workspace");
     Files.writeString(
         root.toPath().resolve("opencgmes.jsonc"),
-        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }");
+        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }");
     String uri = root.toPath().resolve("query.rq").toUri().toString();
     String query = "PREFIX cim: <" + CIM + ">\nSELECT * WHERE { ?s a cim:Breaker }\n";
     documents.didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(uri, "sparql", 1, query)));
@@ -239,7 +238,7 @@ public class RdfArchitectTermProfilesTest {
     }
 
     assertNotNull("a config-configured RDFArchitect must produce term links too", result);
-    assertEquals(DATASET, result.get("dataset"));
+    assertEquals(WORKSPACE, result.get("workspace"));
     assertEquals(2, profilesOf(result, CIM + "Breaker").size());
   }
 
@@ -265,7 +264,8 @@ public class RdfArchitectTermProfilesTest {
       assertEquals("a link into RDFArchitect, not a file", "rdfarchitect", link.getScheme());
       String directive = directiveOf(link);
       assertTrue("it names the term: " + directive, directive.contains("class=http"));
-      assertTrue("and the graph to open it in", directive.contains("graph=http"));
+      // Percent-encoded inside the payload, because a schema is named after the file it came from.
+      assertTrue("and the schema to open it in", directive.matches(".*schema=(EQ%20profile|TP).*"));
       assertTrue("and reads as the term", link.getPath().endsWith("/Breaker"));
     }
     // One link per profile, kept apart by the profile's own path segment.
@@ -319,8 +319,9 @@ public class RdfArchitectTermProfilesTest {
 
   @Test
   public void namesTheDatasetToOpenTermsIn() throws Exception {
-    // The dataset is read live, so it is called the same in the window the editor embeds.
-    assertEquals(DATASET, terms().get("dataset"));
+    // The workspace is read live, so it is called the same in the window the editor embeds.
+    assertEquals(WORKSPACE, terms().get("workspace"));
+    assertNull("a live workspace has no snapshot to load first", terms().get("snapshot"));
     assertTrue(((String) terms().get("baseUrl")).startsWith("http://127.0.0.1:"));
   }
 }

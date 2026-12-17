@@ -35,7 +35,7 @@ public class RdfArchitectTermLinkTest {
   public void carriesTheDirectiveTheEditorsDecode() {
     var target =
         new RdfArchitectTermLink.Target(
-            "http://localhost:3000", "cgmes-3.0", "EQ profile.rdf", "CoreEquipment-EU");
+            "http://localhost:3000", "cgmes-3.0", "EQ profile", "tok123", "CoreEquipment-EU");
     URI link = URI.create(RdfArchitectTermLink.uriFor(TERM, target));
 
     assertEquals("rdfarchitect", link.getScheme());
@@ -43,8 +43,10 @@ public class RdfArchitectTermLinkTest {
     String directive =
         new String(Base64.getUrlDecoder().decode(segments[1]), StandardCharsets.UTF_8);
     assertEquals(RdfArchitectTermLink.directive(TERM, target), directive);
-    // Percent-encoded inside the payload, because a graph is named after the file it came from.
-    assertTrue(directive.contains("graph=EQ%20profile.rdf"));
+    // Percent-encoded inside the payload, because a schema is named after the file it came from.
+    assertTrue(directive.contains("schema=EQ%20profile"));
+    assertTrue(directive.contains("workspace=cgmes-3.0"));
+    assertTrue(directive.contains("snapshot=tok123"));
     assertEquals("CoreEquipment-EU", segments[2]);
     assertEquals("ACLineSegment", segments[3]);
   }
@@ -52,14 +54,14 @@ public class RdfArchitectTermLinkTest {
   @Test
   public void survivesBeingPercentDecoded() {
     // LSP4IJ decodes a location URI before resolving it; the payload must come through unchanged.
-    var target = new RdfArchitectTermLink.Target(null, null, "a b%c", "EQ");
+    var target = new RdfArchitectTermLink.Target(null, null, "a b%c", null, "EQ");
     String link = RdfArchitectTermLink.uriFor(TERM, target);
     assertFalse("nothing in the link may be percent-encoded: " + link, link.contains("%"));
   }
 
   @Test
   public void leavesOutWhatIsNotKnown() {
-    var target = new RdfArchitectTermLink.Target(null, null, null, "EQ");
+    var target = new RdfArchitectTermLink.Target(null, null, null, null, "EQ");
     assertEquals(
         "class=http%3A%2F%2Fiec.ch%2FTC57%2FCIM100%23ACLineSegment",
         RdfArchitectTermLink.directive(TERM, target));

@@ -28,6 +28,7 @@ import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationResult;
 import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationSeverity;
 import de.soptim.opencgmes.cimvocabcheck.core.StandardVocabulary;
 import de.soptim.opencgmes.cimvocabcheck.core.VersionIri;
+import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfArchitectSource;
 import de.soptim.opencgmes.cimvocabcheck.core.schema.SchemaIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSourceMapper;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSparql;
@@ -287,14 +288,14 @@ final class SparqlTextDocumentService implements TextDocumentService {
       return List.of();
     }
     String baseUrl = ref.source() == null ? null : ref.source().baseUrl();
-    String dataset = datasetOf(ref);
     var locations = new ArrayList<Location>();
     for (VersionIri profile : declaringProfiles(schema.api().schemaIndex(), term)) {
       var target =
           new RdfArchitectTermLink.Target(
               baseUrl,
-              dataset,
+              workspaceOf(ref),
               schema.profileGraphs().get(profile),
+              snapshotOf(ref),
               shortProfileIri(profile.iri()));
       locations.add(RdfArchitectTermLink.locationFor(term.getURI(), target));
     }
@@ -389,22 +390,25 @@ final class SparqlTextDocumentService implements TextDocumentService {
       int line, int startCharacter, int endCharacter, String iri, List<TermProfile> profiles) {}
 
   /**
-   * One profile a term is declared in, and the graph holding that profile in RDFArchitect.
+   * One profile a term is declared in, and the RDFArchitect schema holding that profile.
    *
    * @param label how the profile should read in the editor's chooser
-   * @param graph the graph to open the term in
+   * @param schema the schema to open the term in
    */
-  record TermProfile(String label, String graph) {}
+  record TermProfile(String label, String schema) {}
 
   /**
    * The RDFArchitect instance behind a document, and the terms it names.
    *
    * @param baseUrl the instance to open terms in, or {@code null} when the config names a workspace
    *     without saying where it lives — the editor knows which instance it is showing
-   * @param dataset the dataset to open terms in, or {@code null} when the schema is read from a
-   *     snapshot link — whose dataset is named differently in every session that loads it
+   * @param workspace the workspace to open terms in, or {@code null} when the schema is read from a
+   *     snapshot link that does not name the workspace the snapshot loads as
+   * @param snapshot the snapshot the schema is read from, or {@code null} for a live workspace; the
+   *     editor loads it before opening a term, since its own session may never have loaded it
    */
-  record RdfArchitectTerms(String baseUrl, String dataset, List<TermRange> terms) {}
+  record RdfArchitectTerms(
+      String baseUrl, String workspace, String snapshot, List<TermRange> terms) {}
 
   /**
    * The terms of an open document that should navigate into RDFArchitect, or empty when the
@@ -422,8 +426,8 @@ final class SparqlTextDocumentService implements TextDocumentService {
    * moment too early.
    *
    * <p>Each term also carries the profiles declaring it. A CIM term is routinely declared in
-   * several, and without saying which one to open, RDFArchitect shows whichever graph it happens to
-   * find the term in first.
+   * several, and without saying which one to open, RDFArchitect shows whichever schema it happens
+   * to find the term in first.
    */
   Optional<RdfArchitectTerms> rdfArchitectTerms(String uri) {
     String text = documents.get(uri);
@@ -439,23 +443,36 @@ final class SparqlTextDocumentService implements TextDocumentService {
     SchemaManager.RdfArchitectRef ref = refOpt.get();
     ResolvedSchema schema = schemaManager.resolveFrom(schemaSource, docDir).orElse(null);
     String baseUrl = ref.source() == null ? null : ref.source().baseUrl();
-    return Optional.of(new RdfArchitectTerms(baseUrl, datasetOf(ref), schemaTermsIn(text, schema)));
+    return Optional.of(
+        new RdfArchitectTerms(
+            baseUrl, workspaceOf(ref), snapshotOf(ref), schemaTermsIn(text, schema)));
   }
 
   /**
-   * The dataset a term should be opened in.
-   *
-   * <p>A bare name is what the panel's address bar shows, so it is the name to send back — that is
-   * true of a loaded snapshot's {@code SNAPSHOT_…} name too. A snapshot named by <em>link</em> is
-   * different: it becomes a differently-named dataset in every session that loads it, so there is
-   * no name worth sending and the graph alone pins the profile.
+   * The workspace a term should be opened in: the one the reference names, which for a loaded
+   * snapshot's {@code SNAPSHOT_…} name is that name. A snapshot link names none, and the snapshot
+   * and schema then pin the term instead.
    */
-  private static String datasetOf(SchemaManager.RdfArchitectRef ref) {
+  private static String workspaceOf(SchemaManager.RdfArchitectRef ref) {
     if (ref.source() == null) {
       return ref.ref(); // unresolved, so a bare name — a URL would have parsed
     }
-    boolean bareName = !ref.ref().contains("://");
-    return bareName || ref.source().snapshot() == null ? ref.source().dataset() : null;
+    return ref.source().workspace();
+  }
+
+  /**
+   * The snapshot a term's schema was read from, or {@code null} for a live workspace.
+   *
+   * <p>The language server loads a snapshot into a session of its own, never the editor's, so
+   * opening a term needs the snapshot loaded there too: a deep link through {@code ?snapshot=}
+   * loads it first.
+   */
+  private static String snapshotOf(SchemaManager.RdfArchitectRef ref) {
+    if (ref.source() == null) {
+      // Unresolved, so a bare name — which, for a loaded snapshot's, carries its token.
+      return RdfArchitectSource.snapshotTokenOf(ref.ref());
+    }
+    return ref.source().snapshot();
   }
 
   /**

@@ -45,8 +45,8 @@ import org.junit.Test;
 public class RdfArchitectDirectiveTest {
 
   private static final String TOKEN = "tok123";
-  private static final String DATASET = "SNAPSHOT_profiles_" + TOKEN;
-  private static final String GRAPH = "http://graph#EQ";
+  private static final String WORKSPACE = "SNAPSHOT_profiles_" + TOKEN;
+  private static final String SCHEMA = "EQ";
   private static final String CIM = "http://iec.ch/TC57/CIM100#";
 
   private static final String TURTLE =
@@ -87,11 +87,11 @@ public class RdfArchitectDirectiveTest {
     String body =
         switch (path) {
           case "/api/snapshots/" + TOKEN -> "loaded";
-          case "/api/datasets" ->
-              "[{\"name\":\"" + DATASET + "\",\"prefixes\":[],\"readOnly\":false}]";
-          case "/api/datasets/" + DATASET + "/graphs" ->
-              "[{\"keyword\":\"EQ\",\"uri\":{\"prefix\":\"http://graph#\",\"suffix\":\"EQ\"}}]";
-          case "/api/datasets/" + DATASET + "/graphs/" + GRAPH + "/content" -> TURTLE;
+          case "/api/workspaces" ->
+              "[{\"name\":\"" + WORKSPACE + "\",\"readOnly\":false,\"prefixes\":[]}]";
+          case "/api/workspaces/" + WORKSPACE + "/schemas" ->
+              "[{\"name\":\"" + SCHEMA + "\",\"keyword\":\"EQ\"}]";
+          case "/api/workspaces/" + WORKSPACE + "/schemas/" + SCHEMA + "/content" -> TURTLE;
           default -> null;
         };
     byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);

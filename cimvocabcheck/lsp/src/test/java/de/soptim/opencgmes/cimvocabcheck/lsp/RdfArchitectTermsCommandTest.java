@@ -77,7 +77,7 @@ public class RdfArchitectTermsCommandTest {
     String query =
         "# [rdfarchitect="
             + INSTANCE
-            + "/?dataset=cgmes]\n"
+            + "/?workspace=cgmes]\n"
             + "PREFIX cim: <"
             + CIM
             + ">\n"
@@ -98,7 +98,7 @@ public class RdfArchitectTermsCommandTest {
     String query =
         "# [rdfarchitect="
             + INSTANCE
-            + "/?dataset=cgmes]\n"
+            + "/?workspace=cgmes]\n"
             + "PREFIX cim: <"
             + CIM
             + ">\n"
@@ -167,7 +167,7 @@ public class RdfArchitectTermsCommandTest {
 
   @Test
   public void reportsTermsEvenWhenNoInstanceIsKnownYet() throws Exception {
-    // A bare dataset name with no window connected. Which instance holds it is the editor's to
+    // A bare workspace name with no window connected. Which instance holds it is the editor's to
     // say — but the terms are navigable all the same, and reporting "not RDFArchitect" here would
     // silently take Ctrl+Click away with nothing to explain why.
     String uri = "file:///queries/bare.rq";
@@ -181,7 +181,7 @@ public class RdfArchitectTermsCommandTest {
     Map<String, Object> result = run(uri);
 
     assertNull("the instance is unknown here", result.get("baseUrl"));
-    assertEquals("cgmes-3.0", result.get("dataset"));
+    assertEquals("cgmes-3.0", result.get("workspace"));
     assertEquals(List.of(CIM + "ACLineSegment"), iris(terms(result)));
   }
 
@@ -223,7 +223,7 @@ public class RdfArchitectTermsCommandTest {
         "# [endpoint=http://127.0.0.1:1/query]\n"
             + "# [rdfarchitect="
             + INSTANCE
-            + "/?dataset=cgmes]\n"
+            + "/?workspace=cgmes]\n"
             + "PREFIX cim: <"
             + CIM
             + ">\nSELECT * WHERE { ?s a cim:ACLineSegment }\n");
@@ -232,6 +232,49 @@ public class RdfArchitectTermsCommandTest {
 
     assertEquals(INSTANCE, result.get("baseUrl"));
     assertEquals(List.of(CIM + "ACLineSegment"), iris(terms(result)));
+  }
+
+  /**
+   * A term of a snapshot opens only once the snapshot is loaded into the editor's session, which
+   * the language server, reading it through a session of its own, never does: the answer says which
+   * snapshot it is.
+   */
+  @Test
+  public void namesTheSnapshotASchemaIsReadFrom() throws Exception {
+    String uri = "file:///queries/snapshot.rq";
+    open(
+        uri,
+        "# [rdfarchitect="
+            + INSTANCE
+            + "/?snapshot=ffPKWuq2hw8WKBRn5VwEOA]\n"
+            + "PREFIX cim: <"
+            + CIM
+            + ">\nSELECT * WHERE { ?s a cim:ACLineSegment }\n");
+
+    Map<String, Object> result = run(uri);
+
+    assertEquals("ffPKWuq2hw8WKBRn5VwEOA", result.get("snapshot"));
+    assertNull("a snapshot link names no workspace", result.get("workspace"));
+  }
+
+  @Test
+  public void namesBothTheLoadedSnapshotWorkspaceAndItsSnapshot() throws Exception {
+    // The name the address bar shows after opening a snapshot: the workspace it loads as, which
+    // carries the token it was loaded from.
+    String uri = "file:///queries/snapshot-name.rq";
+    String name = "SNAPSHOT_cgmes_ffPKWuq2hw8WKBRn5VwEOA";
+    open(
+        uri,
+        "# [rdfarchitect="
+            + name
+            + "]\nPREFIX cim: <"
+            + CIM
+            + ">\nSELECT * WHERE { ?s a cim:ACLineSegment }\n");
+
+    Map<String, Object> result = run(uri);
+
+    assertEquals(name, result.get("workspace"));
+    assertEquals("ffPKWuq2hw8WKBRn5VwEOA", result.get("snapshot"));
   }
 
   @SuppressWarnings("unchecked")

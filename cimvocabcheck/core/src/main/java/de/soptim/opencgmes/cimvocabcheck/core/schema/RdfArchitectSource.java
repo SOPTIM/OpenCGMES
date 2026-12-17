@@ -32,21 +32,20 @@ import java.util.Optional;
  *
  * <pre>{@code
  * http://localhost:3000/?snapshot=ffPKWuq2hw8WKBRn5VwEOA   // a shared snapshot ("Share" dialog)
- * http://localhost:3000/mainpage?dataset=cgmes-3.0         // a dataset of the instance
+ * http://localhost:3000/mainpage?workspace=cgmes-3.0       // a workspace of the instance
  * }</pre>
  *
- * <p>Prefer the snapshot form. RDFArchitect scopes datasets to the browser session, so a plain
- * {@code dataset} is only visible to other clients when the instance is backed by a triple store; a
- * snapshot is addressable from any session and is immutable, which is what a validation schema
- * should be.
+ * <p>Prefer the snapshot form. RDFArchitect scopes workspaces to the browser session, so a plain
+ * {@code workspace} is only visible to a client holding that session; a snapshot is addressable
+ * from any session and is immutable, which is what a validation schema should be.
  *
  * @param baseUrl the instance root, without the deep-link path or query
- * @param dataset the dataset to read, or {@code null} to derive it from {@code snapshot}
- * @param snapshot the snapshot token to load first, or {@code null} to read {@code dataset} live
+ * @param workspace the workspace to read, or {@code null} to derive it from {@code snapshot}
+ * @param snapshot the snapshot token to load first, or {@code null} to read {@code workspace} live
  */
-public record RdfArchitectSource(String baseUrl, String dataset, String snapshot) {
+public record RdfArchitectSource(String baseUrl, String workspace, String snapshot) {
 
-  /** How RDFArchitect names the dataset a loaded snapshot appears as. */
+  /** How RDFArchitect names the workspace a loaded snapshot appears as. */
   private static final String SNAPSHOT_PREFIX = "SNAPSHOT_";
 
   /** Length of a snapshot token: 16 random bytes, base64url, unpadded. */
@@ -55,12 +54,12 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
   /** Validates that the source names something to read, and recognises a snapshot by its name. */
   public RdfArchitectSource {
     Objects.requireNonNull(baseUrl, "baseUrl");
-    if (dataset == null && snapshot == null) {
+    if (workspace == null && snapshot == null) {
       throw new IllegalArgumentException("an RDFArchitect source needs a workspace or a snapshot");
     }
     if (snapshot == null) {
-      // A dataset named the way a loaded snapshot is *is* that snapshot.
-      snapshot = snapshotTokenOf(dataset);
+      // A workspace named the way a loaded snapshot is *is* that snapshot.
+      snapshot = snapshotTokenOf(workspace);
     } else {
       // ...and a snapshot may be given as that name rather than as its token.
       String token = snapshotTokenOf(snapshot);
@@ -69,26 +68,26 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
   }
 
   /**
-   * The snapshot token embedded in a dataset name, or {@code null} when the name is not a loaded
+   * The snapshot token embedded in a workspace name, or {@code null} when the name is not a loaded
    * snapshot's.
    *
-   * <p>RDFArchitect names a loaded snapshot {@code SNAPSHOT_<dataset>_<token>}, and that name is
+   * <p>RDFArchitect names a loaded snapshot {@code SNAPSHOT_<workspace>_<token>}, and that name is
    * what a user sees in the address bar — so it is what they copy into a config. The name alone is
-   * useless to anyone else, because the dataset exists only in sessions that loaded the snapshot;
+   * useless to anyone else, because the workspace exists only in sessions that loaded the snapshot;
    * recovering the token means the snapshot can simply be loaded instead of reported missing.
    */
-  private static String snapshotTokenOf(String dataset) {
-    if (dataset == null || !dataset.startsWith(SNAPSHOT_PREFIX)) {
+  public static String snapshotTokenOf(String workspace) {
+    if (workspace == null || !workspace.startsWith(SNAPSHOT_PREFIX)) {
       return null;
     }
-    // The token is taken by length, not by splitting on '_': both it and the dataset name it is
+    // The token is taken by length, not by splitting on '_': both it and the workspace name it is
     // appended to may contain underscores, so no separator in "SNAPSHOT_<workspace>_<token>" can be
     // told apart from one inside the parts.
-    int start = dataset.length() - TOKEN_LENGTH;
-    if (start <= SNAPSHOT_PREFIX.length() || dataset.charAt(start - 1) != '_') {
+    int start = workspace.length() - TOKEN_LENGTH;
+    if (start <= SNAPSHOT_PREFIX.length() || workspace.charAt(start - 1) != '_') {
       return null;
     }
-    String token = dataset.substring(start);
+    String token = workspace.substring(start);
     return isBase64Url(token) ? token : null;
   }
 
@@ -109,8 +108,8 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
    * Parses an RDFArchitect link.
    *
    * <p>Anything the application itself produces is accepted: the snapshot share link, a {@code
-   * /mainpage} deep link, or the bare instance URL with a {@code dataset} or {@code snapshot} query
-   * parameter.
+   * /mainpage} deep link, or the bare instance URL with a {@code workspace} or {@code snapshot}
+   * query parameter.
    *
    * @throws IllegalArgumentException if the URL is malformed or names neither a workspace nor a
    *     snapshot
@@ -141,7 +140,7 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
                 + "\" names a workspace, but no RDFArchitect session is connected. That needs the"
                 + " RDFArchitect view open in the editor *and* an instance that reports its session"
                 + " to it (see the CIMNotebook docs on live workspaces). Otherwise name the"
-                + " instance in full, e.g. http://localhost:3000/?dataset="
+                + " instance in full, e.g. http://localhost:3000/?workspace="
                 + value
                 + " — or, for a schema that should not change underneath you, a snapshot link.");
       }
@@ -159,17 +158,17 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
               + url);
     }
     String snapshot = queryParam(uri.getRawQuery(), "snapshot");
-    String dataset = queryParam(uri.getRawQuery(), "dataset");
-    if (snapshot == null && dataset == null) {
+    String workspace = queryParam(uri.getRawQuery(), "workspace");
+    if (snapshot == null && workspace == null) {
       throw new IllegalArgumentException(
           "RDFArchitect URL names neither a workspace nor a snapshot — copy a snapshot link from"
-              + " RDFArchitect's Share dialog, or append ?dataset=<name>: "
+              + " RDFArchitect's Share dialog, or append ?workspace=<name>: "
               + url);
     }
-    return new RdfArchitectSource(baseOf(uri), dataset, snapshot);
+    return new RdfArchitectSource(baseOf(uri), workspace, snapshot);
   }
 
-  /** Whether a config value addresses an instance rather than naming a dataset of one. */
+  /** Whether a config value addresses an instance rather than naming a workspace of one. */
   private static boolean looksLikeUrl(String value) {
     return value.contains("://");
   }
@@ -209,6 +208,6 @@ public record RdfArchitectSource(String baseUrl, String dataset, String snapshot
   public String describe() {
     return snapshot != null
         ? baseUrl + " (snapshot " + snapshot + ")"
-        : baseUrl + " (" + dataset + ")";
+        : baseUrl + " (" + workspace + ")";
   }
 }

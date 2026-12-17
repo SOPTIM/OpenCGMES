@@ -38,10 +38,10 @@ import org.eclipse.lsp4j.Range;
  * editors resolve a Ctrl+Click target while the user is merely hovering, so opening the view can
  * only hang off the navigation itself.
  *
- * <p>The payload is the {@code key=value} directive naming the term, instance, dataset and graph,
- * Base64url-encoded: LSP4IJ percent-decodes a location URI before resolving it, which would tear an
- * encoded graph name apart. The profile and local name follow it only so the editors' "choose a
- * declaration" lists read clearly.
+ * <p>The payload is the {@code key=value} directive naming the term, instance, workspace, schema
+ * and snapshot, Base64url-encoded: LSP4IJ percent-decodes a location URI before resolving it, which
+ * would tear an encoded schema name apart. The profile and local name follow it only so the
+ * editors' "choose a declaration" lists read clearly.
  */
 final class RdfArchitectTermLink {
 
@@ -54,11 +54,13 @@ final class RdfArchitectTermLink {
    * Where a term lives in RDFArchitect: what the editor needs to show it.
    *
    * @param baseUrl the instance, or {@code null} when only the editor knows it
-   * @param dataset the dataset holding the model, or {@code null} for a snapshot link
-   * @param graph the graph holding this profile, or {@code null} when it is not known
+   * @param workspace the workspace holding the model, or {@code null} when it is not known
+   * @param schema the schema holding this profile, or {@code null} when it is not known
+   * @param snapshot the snapshot the model was read from, to load before the term is opened, or
+   *     {@code null} for a live workspace
    * @param profile how the profile reads, and what keeps two profiles' links apart
    */
-  record Target(String baseUrl, String dataset, String graph, String profile) {}
+  record Target(String baseUrl, String workspace, String schema, String snapshot, String profile) {}
 
   /** The location that opens {@code termIri} in RDFArchitect, as {@code target} holds it. */
   static Location locationFor(String termIri, Target target) {
@@ -85,7 +87,7 @@ final class RdfArchitectTermLink {
   }
 
   /**
-   * The {@code key=value} pairs the editors read, each value percent-encoded — a graph is named
+   * The {@code key=value} pairs the editors read, each value percent-encoded — a schema is named
    * after the file it was imported from, and those have spaces in them.
    */
   static String directive(String termIri, Target target) {
@@ -93,11 +95,14 @@ final class RdfArchitectTermLink {
     if (target.baseUrl() != null) {
       out.append(" base=").append(encode(target.baseUrl()));
     }
-    if (target.dataset() != null) {
-      out.append(" dataset=").append(encode(target.dataset()));
+    if (target.workspace() != null) {
+      out.append(" workspace=").append(encode(target.workspace()));
     }
-    if (target.graph() != null) {
-      out.append(" graph=").append(encode(target.graph()));
+    if (target.schema() != null) {
+      out.append(" schema=").append(encode(target.schema()));
+    }
+    if (target.snapshot() != null) {
+      out.append(" snapshot=").append(encode(target.snapshot()));
     }
     return out.toString();
   }

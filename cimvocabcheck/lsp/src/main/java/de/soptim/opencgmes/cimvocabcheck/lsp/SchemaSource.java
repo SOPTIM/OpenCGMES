@@ -27,8 +27,8 @@ import java.util.List;
  * a model held in a running RDFArchitect ({@code # [rdfarchitect=...]}). Exactly one of the three
  * components is set.
  *
- * @param rdfArchitect the RDFArchitect reference as written: a dataset name, or a link naming a
- *     dataset or snapshot — see {@code RdfArchitectSource}
+ * @param rdfArchitect the RDFArchitect reference as written: a workspace name, or a link naming a
+ *     workspace or snapshot — see {@code RdfArchitectSource}
  */
 record SchemaSource(String remoteUrl, List<Path> files, String rdfArchitect) {
 

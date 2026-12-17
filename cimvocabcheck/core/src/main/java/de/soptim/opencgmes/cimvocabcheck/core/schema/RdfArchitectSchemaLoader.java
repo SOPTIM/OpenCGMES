@@ -29,8 +29,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import javax.net.ssl.SSLException;
@@ -48,15 +51,16 @@ import org.slf4j.LoggerFactory;
  * href="https://github.com/SOPTIM/RDFArchitect">RDFArchitect</a> instance, so a workspace can
  * validate against the model as it is curated there instead of against files on disk.
  *
- * <p>The instance is read over its REST API — no SPARQL endpoint and no direct access to its store
- * are needed. Each graph of the workspace is exported as Turtle into an in-memory dataset, which is
- * then handed to {@link EndpointSchemaLoader}; profile detection, named-graph mapping and the
- * schema index are therefore exactly the same as for a SPARQL endpoint.
+ * <p>The instance is read over the public REST API of RDFArchitect 2.0 — no SPARQL endpoint and no
+ * direct access to its store are needed. Each schema of the workspace is exported as Turtle into a
+ * named graph of an in-memory dataset, named after the schema, which is then handed to {@link
+ * EndpointSchemaLoader}; profile detection, named-graph mapping and the schema index are therefore
+ * exactly the same as for a SPARQL endpoint.
  *
  * <p>Workspaces in RDFArchitect belong to a browser session. This loader gets its own session, so a
  * {@link RdfArchitectSource#snapshot() snapshot} — which any session can load — always works, while
- * a plain {@link RdfArchitectSource#dataset() workspace} is only visible when the instance is
- * backed by a triple store that persists workspaces beyond a session.
+ * a plain {@link RdfArchitectSource#workspace() workspace} is only visible through the session of
+ * the window holding it.
  */
 public final class RdfArchitectSchemaLoader {
 
@@ -99,14 +103,14 @@ public final class RdfArchitectSchemaLoader {
     Dataset local = DatasetFactory.createTxnMem();
     try (Client client = clientFor(source, timeout, sessionId)) {
       String workspace = resolveWorkspace(client, source);
-      List<String> graphs = client.listGraphs(workspace);
-      LOG.info("RDFArchitect workspace {} exposes {} graph(s)", workspace, graphs.size());
+      List<String> schemas = client.listSchemas(workspace);
+      LOG.info("RDFArchitect workspace {} holds {} schema(s)", workspace, schemas.size());
 
-      for (String graph : graphs) {
-        String turtle = client.fetchGraph(workspace, graph);
+      for (String schema : schemas) {
+        String turtle = client.fetchSchema(workspace, schema);
         Model model = ModelFactory.createDefaultModel();
         RDFParser.create().source(new StringReader(turtle)).lang(Lang.TURTLE).parse(model);
-        local.addNamedModel(graph, model);
+        local.addNamedModel(schema, model);
       }
     }
     try (SparqlGraphSource graphSource = new DatasetSparqlGraphSource(local)) {
@@ -120,9 +124,14 @@ public final class RdfArchitectSchemaLoader {
   }
 
   /**
-   * A change stamp for the workspace behind {@code source}: it differs whenever a graph of that
-   * workspace has been edited. Reading the per-graph change logs is far cheaper than exporting
-   * every graph, so a live schema can be checked often and refetched only when it actually moved.
+   * A change stamp for the workspace behind {@code source}: it differs whenever a schema of that
+   * workspace has been edited, added or removed. Reading the change log is far cheaper than
+   * exporting every schema, so a live schema can be checked often and refetched only when it
+   * actually moved.
+   *
+   * <p>The stamp covers every entry's {@code changeId} and {@code undone}, as RDFArchitect's public
+   * API asks of a tool watching for changes: an undo or redo flips {@code undone} and leaves the
+   * newest {@code changeId} as it was.
    *
    * <p>A snapshot has none: it is immutable, so there is nothing to re-check — and asking would
    * mean loading it into a session again on every poll.
@@ -137,12 +146,28 @@ public final class RdfArchitectSchemaLoader {
       return null;
     }
     try (Client client = clientFor(source, timeout, sessionId)) {
-      String workspace = source.dataset();
+      String workspace = source.workspace();
       var stamp = new StringBuilder();
-      for (String graph : client.listGraphs(workspace)) {
-        stamp.append(graph).append('=').append(client.latestChangeId(workspace, graph)).append(';');
+      client.listSchemas(workspace).forEach(schema -> stamp.append(schema).append(';'));
+      stamp.append('|');
+      for (JsonNode entry : client.changeLog(workspace)) {
+        stamp
+            .append(entry.path("changeId").asText(""))
+            .append(entry.path("undone").asBoolean(false) ? "~" : "")
+            .append(';');
       }
-      return stamp.toString();
+      return sha256(stamp.toString());
+    }
+  }
+
+  /** The stamp kept in memory per watched workspace, which a long change log must not inflate. */
+  private static String sha256(String value) {
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(digest);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is not available", e);
     }
   }
 
@@ -162,10 +187,10 @@ public final class RdfArchitectSchemaLoader {
   private static String resolveWorkspace(Client client, RdfArchitectSource source) {
     if (source.snapshot() == null) {
       List<String> workspaces = client.listWorkspaces();
-      if (!workspaces.contains(source.dataset())) {
+      if (!workspaces.contains(source.workspace())) {
         throw new RdfArchitectException(
             "RDFArchitect has no workspace \""
-                + source.dataset()
+                + source.workspace()
                 + "\" in "
                 + (client.borrowsSession() ? "the connected session" : "a fresh session")
                 + (workspaces.isEmpty()
@@ -173,11 +198,11 @@ public final class RdfArchitectSchemaLoader {
                         + " the connected window, or address a snapshot instead)"
                     : "; it exposes " + workspaces));
       }
-      return source.dataset();
+      return source.workspace();
     }
     client.loadSnapshot(source.snapshot());
-    if (source.dataset() != null) {
-      return source.dataset();
+    if (source.workspace() != null) {
+      return source.workspace();
     }
     String suffix = "_" + source.snapshot();
     return client.listWorkspaces().stream()
@@ -253,62 +278,41 @@ public final class RdfArchitectSchemaLoader {
       return sessionId != null;
     }
 
-    /** The id of the newest change of a graph, or {@code ""} when it has none yet. */
-    String latestChangeId(String workspace, String graph) {
+    /** The change log of a workspace, newest entry first. */
+    JsonNode changeLog(String workspace) {
       JsonNode changes =
-          readJson(
-              get(
-                  "/datasets/" + encode(workspace) + "/graphs/" + encode(graph) + "/changes",
-                  "application/json"));
-      // The API used to serve the log as a bare array; it now wraps it in
-      // {undoHistory, redoHistory}, newest entry first.
-      JsonNode history = changes.isArray() ? changes : changes.path("undoHistory");
-      JsonNode newest = history.isArray() && !history.isEmpty() ? history.get(0) : null;
-      return newest == null ? "" : newest.path("changeId").asText("");
+          readJson(get("/workspaces/" + encode(workspace) + "/changes", "application/json"));
+      if (!changes.isArray()) {
+        throw new RdfArchitectException(
+            "RDFArchitect answered the change log of \"" + workspace + "\" with no list");
+      }
+      return changes;
     }
 
     void loadSnapshot(String token) {
       get("/snapshots/" + encode(token), "text/plain");
     }
 
-    /**
-     * Workspace names. The endpoint keeps its {@code /datasets} spelling, and serves each workspace
-     * as a {@code {name, prefixes, readOnly}} object — older instances served bare strings.
-     */
+    /** Workspace names of the session, each listed as a {@code {name, readOnly, prefixes}}. */
     List<String> listWorkspaces() {
+      return names(readJson(get("/workspaces", "application/json")));
+    }
+
+    /** Schema names of a workspace, each listed as a {@code {name, keyword, versionIris, ...}}. */
+    List<String> listSchemas(String workspace) {
+      return names(
+          readJson(get("/workspaces/" + encode(workspace) + "/schemas", "application/json")));
+    }
+
+    private static List<String> names(JsonNode listing) {
       var names = new ArrayList<String>();
-      readJson(get("/datasets", "application/json"))
-          .forEach(
-              node -> names.add(node.isTextual() ? node.asText() : node.path("name").asText("")));
+      listing.forEach(node -> names.add(node.path("name").asText("")));
       return names;
     }
 
-    /** Graph URIs of a workspace. */
-    List<String> listGraphs(String workspace) {
-      var uris = new ArrayList<String>();
-      readJson(get("/datasets/" + encode(workspace) + "/graphs", "application/json"))
-          .forEach(node -> uris.add(graphUri(node)));
-      return uris;
-    }
-
-    /**
-     * The URI of one entry of the graph listing. The API now serves {@code {keyword, uri}} objects
-     * and nests the URI a level down; older instances put {@code {prefix, suffix}} at the top, and
-     * either shape may spell the URI as a plain string.
-     */
-    private static String graphUri(JsonNode node) {
-      if (node.isTextual()) {
-        return node.asText();
-      }
-      JsonNode uri = node.has("uri") ? node.path("uri") : node;
-      return uri.isTextual()
-          ? uri.asText()
-          : uri.path("prefix").asText("") + uri.path("suffix").asText("");
-    }
-
-    String fetchGraph(String workspace, String graph) {
+    String fetchSchema(String workspace, String schema) {
       return get(
-          "/datasets/" + encode(workspace) + "/graphs/" + encode(graph) + "/content",
+          "/workspaces/" + encode(workspace) + "/schemas/" + encode(schema) + "/content",
           "text/turtle");
     }
 
@@ -377,8 +381,8 @@ public final class RdfArchitectSchemaLoader {
     /**
      * Percent-encoding for a <em>path</em> segment. {@link URLEncoder} writes form encoding, where
      * a space is {@code +} — but a server percent-decodes a path segment, so {@code +} would stay a
-     * literal plus. Graphs are named after the files they were imported from, and those have spaces
-     * in them.
+     * literal plus. Schemas are named after the files they were imported from, and those have
+     * spaces in them.
      */
     private static String encode(String segment) {
       return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");

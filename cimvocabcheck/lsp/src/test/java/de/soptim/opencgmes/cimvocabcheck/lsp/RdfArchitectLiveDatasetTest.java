@@ -58,10 +58,10 @@ import org.junit.Test;
 public class RdfArchitectLiveDatasetTest {
 
   private static final String SESSION = "4CD09ADDD8817D3369A57E60A9FDC506";
-  private static final String DATASET = "cgmes-3.0";
+  private static final String WORKSPACE = "cgmes-3.0";
   private static final String CIM = "http://iec.ch/TC57/CIM100#";
 
-  /** The dataset's only graph, with one class that the edit below adds a sibling to. */
+  /** The workspace's only schema, with one class that the edit below adds a sibling to. */
   private String turtle = profile("Breaker");
 
   private static String profile(String... classes) {
@@ -126,6 +126,9 @@ public class RdfArchitectLiveDatasetTest {
   /** Whether graph content can be exported — a refetch that fails half-way. */
   private volatile boolean contentDown;
 
+  /** Whether the workspace holds no schema yet, as one created but not yet filled. */
+  private volatile boolean empty;
+
   private final java.util.concurrent.atomic.AtomicInteger contentRequests =
       new java.util.concurrent.atomic.AtomicInteger();
 
@@ -188,20 +191,22 @@ public class RdfArchitectLiveDatasetTest {
     }
     boolean connected = SESSION.equals(cookieValue(cookie));
     String body;
-    if (path.equals("/api/datasets")) {
+    if (path.equals("/api/workspaces")) {
       // Without the connected session there is nothing to see — workspaces live in a session.
       body =
-          connected ? "[{\"name\":\"" + DATASET + "\",\"prefixes\":[],\"readOnly\":false}]" : "[]";
-    } else if (path.endsWith("/graphs")) {
-      body = "[{\"keyword\":\"EQ\",\"uri\":{\"prefix\":\"http://graph#\",\"suffix\":\"EQ\"}}]";
+          connected
+              ? "[{\"name\":\"" + WORKSPACE + "\",\"readOnly\":false,\"prefixes\":[]}]"
+              : "[]";
+    } else if (path.endsWith("/schemas")) {
+      body = empty ? "[]" : "[{\"name\":\"EQ\",\"keyword\":\"EQ\"}]";
     } else if (path.endsWith("/content")) {
       body = turtle;
     } else if (path.endsWith("/changes")) {
       changeLogPolls.incrementAndGet();
       body =
-          "{\"undoHistory\":["
-              + (changeId.isEmpty() ? "" : "{\"changeId\":\"" + changeId + "\"}")
-              + "],\"redoHistory\":[]}";
+          changeId.isEmpty()
+              ? "[]"
+              : "[{\"changeId\":\"" + changeId + "\",\"timestamp\":\"t\",\"undone\":false}]";
     } else {
       body = null;
     }
@@ -249,11 +254,11 @@ public class RdfArchitectLiveDatasetTest {
     try {
       manager.connectRdfArchitect(baseUrl(), SESSION);
 
-      // The document names the dataset only; the instance comes from the connection.
-      Optional<ResolvedSchema> resolved = resolve(manager, DATASET);
+      // The document names the workspace only; the instance comes from the connection.
+      Optional<ResolvedSchema> resolved = resolve(manager, WORKSPACE);
 
       assertTrue(
-          "a bare dataset name must resolve once a window is connected", resolved.isPresent());
+          "a bare workspace name must resolve once a window is connected", resolved.isPresent());
       assertTrue(knows(resolved.get(), "Breaker"));
     } finally {
       manager.shutdown();
@@ -265,7 +270,7 @@ public class RdfArchitectLiveDatasetTest {
     SchemaManager manager = new SchemaManager();
     try {
       manager.connectRdfArchitect(baseUrl(), SESSION);
-      ResolvedSchema before = resolve(manager, DATASET).orElseThrow();
+      ResolvedSchema before = resolve(manager, WORKSPACE).orElseThrow();
       assertFalse("the class is added below", knows(before, "Disconnector"));
 
       // Somebody adds a class in the RDFArchitect window: content and change log move together.
@@ -277,7 +282,7 @@ public class RdfArchitectLiveDatasetTest {
         Thread.sleep(50);
         seen =
             manager
-                .resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null)
+                .resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null)
                 .map(rs -> knows(rs, "Disconnector"))
                 .orElse(false);
       }
@@ -293,7 +298,7 @@ public class RdfArchitectLiveDatasetTest {
     SchemaManager manager = new SchemaManager();
     try {
       // Nothing connected: the name has no instance to be looked up in.
-      assertTrue(manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null).isEmpty());
+      assertTrue(manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null).isEmpty());
     } finally {
       manager.shutdown();
     }
@@ -304,14 +309,14 @@ public class RdfArchitectLiveDatasetTest {
     SchemaManager manager = new SchemaManager();
     try {
       manager.connectRdfArchitect(baseUrl(), SESSION);
-      assertTrue(resolve(manager, DATASET).isPresent());
+      assertTrue(resolve(manager, WORKSPACE).isPresent());
 
-      // A different window: its session cannot see this dataset, so the cached schema must go.
+      // A different window: its session cannot see this workspace, so the cached schema must go.
       manager.connectRdfArchitect(baseUrl(), "SOME-OTHER-SESSION");
 
       assertTrue(
           "a schema from the previous session must not survive",
-          manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null).isEmpty());
+          manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null).isEmpty());
     } finally {
       manager.shutdown();
     }
@@ -326,7 +331,7 @@ public class RdfArchitectLiveDatasetTest {
       // The config names an instance of its own — the same server here, but under a different
       // address, so it is a different instance as far as a credential is concerned.
       String elsewhere =
-          "http://localhost:" + server.getAddress().getPort() + "/?dataset=" + DATASET;
+          "http://localhost:" + server.getAddress().getPort() + "/?workspace=" + WORKSPACE;
       resolve(manager, elsewhere);
 
       assertTrue(
@@ -403,7 +408,7 @@ public class RdfArchitectLiveDatasetTest {
     Path schema = workspace.resolve("profile.rdf");
     java.nio.file.Files.writeString(schema, SCHEMA_RDF);
     java.nio.file.Files.writeString(
-        config, "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }");
+        config, "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }");
 
     SchemaManager manager = new SchemaManager();
     try {
@@ -455,7 +460,7 @@ public class RdfArchitectLiveDatasetTest {
     Path nested = java.nio.file.Files.createDirectories(workspace.resolve("queries"));
     java.nio.file.Files.writeString(
         nested.resolve("opencgmes.jsonc"),
-        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }");
+        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }");
 
     SchemaManager manager = new SchemaManager();
     try {
@@ -486,7 +491,7 @@ public class RdfArchitectLiveDatasetTest {
     Path workspace = java.nio.file.Files.createTempDirectory("rdfa-retry");
     java.nio.file.Files.writeString(
         workspace.resolve("opencgmes.jsonc"),
-        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }");
+        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }");
 
     SchemaManager manager = new SchemaManager();
     try {
@@ -518,7 +523,7 @@ public class RdfArchitectLiveDatasetTest {
     try {
       changeLogDown = true;
       manager.connectRdfArchitect(baseUrl(), SESSION);
-      ResolvedSchema before = resolve(manager, DATASET).orElseThrow();
+      ResolvedSchema before = resolve(manager, WORKSPACE).orElseThrow();
       assertFalse(knows(before, "Disconnector"));
 
       changeLogDown = false;
@@ -541,7 +546,7 @@ public class RdfArchitectLiveDatasetTest {
     SchemaManager manager = new SchemaManager();
     try {
       manager.connectRdfArchitect(baseUrl(), SESSION);
-      resolve(manager, DATASET).orElseThrow();
+      resolve(manager, WORKSPACE).orElseThrow();
 
       contentDown = true;
       turtle = profile("Breaker", "Disconnector");
@@ -549,14 +554,14 @@ public class RdfArchitectLiveDatasetTest {
 
       int contentBefore = contentRequests.get();
       for (int i = 0; i < 200 && contentRequests.get() == contentBefore; i++) {
-        manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null);
+        manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null);
         Thread.sleep(20);
       }
       assertTrue("the edit must have triggered a refetch", contentRequests.get() > contentBefore);
       for (int i = 0; i < 20; i++) {
         assertTrue(
             "the schema must be served while its refetch fails",
-            manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null).isPresent());
+            manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null).isPresent());
         Thread.sleep(20);
       }
 
@@ -577,10 +582,10 @@ public class RdfArchitectLiveDatasetTest {
     try {
       manager.connectRdfArchitect(baseUrl(), SESSION);
       gate = new java.util.concurrent.CountDownLatch(1);
-      assertTrue(manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null).isEmpty());
+      assertTrue(manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null).isEmpty());
       awaitRequest();
 
-      // The new window's session cannot see the dataset.
+      // The new window's session cannot see the workspace.
       manager.connectRdfArchitect(baseUrl(), "SOME-OTHER-SESSION");
       gate.countDown();
       gate = null;
@@ -588,7 +593,7 @@ public class RdfArchitectLiveDatasetTest {
       for (int i = 0; i < 40; i++) {
         assertTrue(
             "the previous session's schema must not be served",
-            manager.resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null).isEmpty());
+            manager.resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null).isEmpty());
         Thread.sleep(50);
       }
     } finally {
@@ -603,7 +608,7 @@ public class RdfArchitectLiveDatasetTest {
     Path nested = java.nio.file.Files.createDirectories(workspace.resolve("queries"));
     java.nio.file.Files.writeString(
         nested.resolve("opencgmes.jsonc"),
-        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }");
+        "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }");
 
     SchemaManager manager = new SchemaManager();
     try {
@@ -768,8 +773,82 @@ public class RdfArchitectLiveDatasetTest {
     }
   }
 
+  /**
+   * A workspace that holds no schema yet is watched like any other: a profile imported into it
+   * later is an edit, and is picked up without a reload or a reconnect.
+   */
+  @Test(timeout = 60_000)
+  public void aWorkspaceFilledAfterItWasReadIsPickedUp() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-empty");
+    java.nio.file.Files.writeString(workspace.resolve("opencgmes.jsonc"), rdfArchitectConfig());
+
+    SchemaManager manager = new SchemaManager();
+    try {
+      empty = true;
+      var loaded = new java.util.concurrent.CountDownLatch(1);
+      manager.addOnLoadedCallback(loaded::countDown);
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace);
+      assertTrue(loaded.await(10, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue("an empty workspace has no schema", manager.getApi().isEmpty());
+
+      // A profile is imported into it over there.
+      empty = false;
+      changeId = "9f1c1c1e-0000-4000-8000-000000000001";
+
+      boolean seen = false;
+      for (int i = 0; i < 200 && !seen; i++) {
+        manager.workspaceSchemaFor(workspace);
+        seen = manager.getApi().isPresent();
+        Thread.sleep(20);
+      }
+      assertTrue("the imported profile must be picked up", seen);
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
+  /**
+   * Switching to another window drops the workspace schema read through the previous one at once,
+   * rather than serving it until the reload for the new window has read it again.
+   */
+  @Test(timeout = 60_000)
+  public void aConnectionChangeDropsThePrimarySchemaReadThroughThePreviousOne() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-switch-primary");
+    java.nio.file.Files.writeString(workspace.resolve("opencgmes.jsonc"), rdfArchitectConfig());
+
+    SchemaManager manager = new SchemaManager();
+    try {
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace);
+      for (int i = 0; i < 200 && manager.getApi().isEmpty(); i++) {
+        Thread.sleep(20);
+      }
+      assertTrue("the workspace schema must load first", manager.getApi().isPresent());
+
+      // The reload for the new window is held at the instance, so whatever is served meanwhile is
+      // what the switch itself left behind.
+      gate = new java.util.concurrent.CountDownLatch(1);
+      manager.connectRdfArchitect(baseUrl(), "SOME-OTHER-SESSION");
+
+      assertTrue("the previous session's schema must be dropped", manager.getApi().isEmpty());
+      gate.countDown();
+      gate = null;
+      for (int i = 0; i < 20; i++) {
+        Thread.sleep(50);
+        assertTrue(
+            "and not come back: the new session cannot see the workspace",
+            manager.getApi().isEmpty());
+      }
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
   private static String rdfArchitectConfig() {
-    return "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + DATASET + "\" } }";
+    return "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }";
   }
 
   /** Whether the schema for {@code docDir} was built from schema files, which index definitions. */
@@ -807,12 +886,12 @@ public class RdfArchitectLiveDatasetTest {
     assertTrue("a load must have reached the instance", requests.get() > 0);
   }
 
-  /** Asks for the dataset's schema until it knows {@code className}. */
+  /** Asks for the workspace's schema until it knows {@code className}. */
   private static boolean awaitClass(SchemaManager manager, String className)
       throws InterruptedException {
     for (int i = 0; i < 200; i++) {
       if (manager
-          .resolveSchema(RdfArchitectDirective.SCHEME + DATASET, null)
+          .resolveSchema(RdfArchitectDirective.SCHEME + WORKSPACE, null)
           .map(rs -> knows(rs, className))
           .orElse(false)) {
         return true;

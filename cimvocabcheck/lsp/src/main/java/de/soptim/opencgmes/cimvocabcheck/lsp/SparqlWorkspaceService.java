@@ -91,17 +91,17 @@ final class SparqlWorkspaceService implements WorkspaceService {
    * disconnects. Returns {@code {"connected": <bool>, "url": ...}}.
    *
    * <p>RDFArchitect keeps one working copy per browser session and never publishes it, so this is
-   * what lets a workspace validate against a dataset <em>as it is being edited</em>: with a
+   * what lets a configuration validate against a workspace <em>as it is being edited</em>: with a
    * connection, {@code "rdfArchitect": "<workspace>"} in the config (or {@code #
-   * [rdfarchitect=...]} in a document) reads that session's datasets.
+   * [rdfarchitect=...]} in a document) reads that session's workspaces.
    */
   static final String CMD_CONNECT_RDFARCHITECT = "cimvocabcheck.connectRdfArchitect";
 
   /**
    * Command id for the terms of a document that should navigate into RDFArchitect. Arguments:
    * {@code [uri]}. Returns {@code null} unless the document's schema comes from RDFArchitect, else
-   * {@code {"baseUrl": ..., "dataset": ..., "terms": [{"line", "startCharacter", "endCharacter",
-   * "iri", "profiles": [{"label", "graph"}]}, ...]}}.
+   * {@code {"baseUrl": ..., "workspace": ..., "snapshot": ..., "terms": [{"line", "startCharacter",
+   * "endCharacter", "iri", "profiles": [{"label", "schema"}]}, ...]}}.
    *
    * <p>Such a document has no schema files to open, so go-to-definition has nothing to offer;
    * editor integrations turn these ranges into links that open the term in their RDFArchitect view
@@ -261,12 +261,13 @@ final class SparqlWorkspaceService implements WorkspaceService {
 
   /**
    * The wire form of an {@code rdfArchitectTerms} answer. A {@code HashMap} rather than {@code
-   * Map.of}: the dataset is absent for a snapshot, and a null value is how that is said.
+   * Map.of}: the workspace or snapshot may be absent, and a null value is how that is said.
    */
   private static Map<String, Object> asMap(SparqlTextDocumentService.RdfArchitectTerms found) {
     var result = new HashMap<String, Object>();
     result.put("baseUrl", found.baseUrl());
-    result.put("dataset", found.dataset());
+    result.put("workspace", found.workspace());
+    result.put("snapshot", found.snapshot());
     result.put(
         "terms",
         found.terms().stream()
@@ -280,7 +281,7 @@ final class SparqlWorkspaceService implements WorkspaceService {
                   t.put(
                       "profiles",
                       term.profiles().stream()
-                          .map(p -> Map.of("label", p.label(), "graph", p.graph()))
+                          .map(p -> Map.of("label", p.label(), "schema", p.schema()))
                           .toList());
                   return t;
                 })
