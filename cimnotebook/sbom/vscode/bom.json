@@ -131,7 +131,7 @@
         },
         {
           "name": "cdx:npm:package:constraint:engine:vscode",
-          "value": "^1.75.0"
+          "value": "^1.90.0"
         },
         {
           "name": "cdx:npm:package:path",
