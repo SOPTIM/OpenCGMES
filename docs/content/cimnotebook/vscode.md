@@ -119,7 +119,8 @@ directive. See [Query templates](/cimnotebook/query-templates).
 
 The **CIMNotebook** icon in the activity bar opens three native, collapsible sections for
 the workspace's [`opencgmes.jsonc`](/cimvocabcheck/configuration): **Connections**,
-**Validation** (strictness, standard-vocabulary check, schemas directory, schema files),
+**Validation** (strictness, standard-vocabulary check, schemas directory, schema files, and
+the query templates root and graph placeholders),
 and **Notebook Execution** (query timeout, max rows). Each row shows its current value —
 click a row to edit it with a QuickPick or input box, use the `+` button in a section's
 title bar (or on **Schema files**) to add an entry, and hover a row for inline edit /

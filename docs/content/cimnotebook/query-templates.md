@@ -107,6 +107,10 @@ project/
     └── RotatingMachine-Where.sparql
 ```
 
+In VS Code, the **Validation** section of the CIMNotebook sidebar edits both under **Query
+templates**: click **Templates root** to browse for or type the folder, and use the buttons on
+**Graph placeholders** to add, edit or remove mappings.
+
 Without a `templates` block, include paths resolve against the folder of `opencgmes.jsonc` — or,
 with no config at all, against the document's own folder — and no graph placeholder is mapped.
 

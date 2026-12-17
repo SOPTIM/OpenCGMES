@@ -267,6 +267,29 @@
                 "icon": "$(trash)"
             },
             {
+                "command": "cimnotebook.config.editTemplatesRoot",
+                "title": "Edit Templates Root",
+                "category": "CIMNotebook"
+            },
+            {
+                "command": "cimnotebook.config.addTemplateGraph",
+                "title": "Add Graph Placeholder",
+                "category": "CIMNotebook",
+                "icon": "$(add)"
+            },
+            {
+                "command": "cimnotebook.config.editTemplateGraph",
+                "title": "Edit Graph Placeholder",
+                "category": "CIMNotebook",
+                "icon": "$(edit)"
+            },
+            {
+                "command": "cimnotebook.config.removeTemplateGraph",
+                "title": "Remove Graph Placeholder",
+                "category": "CIMNotebook",
+                "icon": "$(trash)"
+            },
+            {
                 "command": "cimnotebook.config.editQueryTimeout",
                 "title": "Edit Query Timeout",
                 "category": "CIMNotebook"
@@ -352,6 +375,22 @@
                     "when": "false"
                 },
                 {
+                    "command": "cimnotebook.config.editTemplatesRoot",
+                    "when": "false"
+                },
+                {
+                    "command": "cimnotebook.config.addTemplateGraph",
+                    "when": "false"
+                },
+                {
+                    "command": "cimnotebook.config.editTemplateGraph",
+                    "when": "false"
+                },
+                {
+                    "command": "cimnotebook.config.removeTemplateGraph",
+                    "when": "false"
+                },
+                {
                     "command": "cimnotebook.config.editQueryTimeout",
                     "when": "false"
                 },
@@ -402,6 +441,21 @@
                     "command": "cimnotebook.config.removeSchemaFile",
                     "when": "view == cimnotebook.validationView && viewItem == schemaFile",
                     "group": "inline"
+                },
+                {
+                    "command": "cimnotebook.config.addTemplateGraph",
+                    "when": "view == cimnotebook.validationView && viewItem == templateGraphsParent",
+                    "group": "inline"
+                },
+                {
+                    "command": "cimnotebook.config.editTemplateGraph",
+                    "when": "view == cimnotebook.validationView && viewItem == templateGraph",
+                    "group": "inline@1"
+                },
+                {
+                    "command": "cimnotebook.config.removeTemplateGraph",
+                    "when": "view == cimnotebook.validationView && viewItem == templateGraph",
+                    "group": "inline@2"
                 }
             ]
         },
