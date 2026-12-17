@@ -342,6 +342,11 @@ public class ValidateCommand implements Callable<Integer> {
     try {
       source = RdfArchitectSource.parse(config.rdfArchitect());
     } catch (IllegalArgumentException e) {
+      if (config.rdfArchitect().contains("://")) {
+        // A link that does not parse, or names neither a workspace nor a snapshot: the parser says
+        // which, and the advice below, which is about bare names, would not apply.
+        throw abortUsage("rdfArchitect: " + e.getMessage());
+      }
       // A bare workspace name is readable only through the session of an open RDFArchitect window,
       // which is something an editor has and a pipeline never will. Saying "open the view" here
       // would be advice this command cannot follow.
@@ -351,9 +356,9 @@ public class ValidateCommand implements Callable<Integer> {
               + "\" names a workspace of an RDFArchitect session, and the CLI has no session to"
               + " look in. Configure a link instead: a snapshot link from RDFArchitect's Share"
               + " dialog (immutable, which is what a pipeline wants), or an instance URL such as"
-              + " http://localhost:3000/?dataset="
+              + " http://localhost:3000/?workspace="
               + config.rdfArchitect()
-              + " for a workspace the instance itself persists.");
+              + " for a workspace every session starts with (an instance backed by Fuseki).");
     }
     try {
       es = RdfArchitectSchemaLoader.load(source, Duration.ofSeconds(30));
