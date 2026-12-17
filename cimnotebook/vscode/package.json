@@ -11,7 +11,7 @@
         "url": "https://github.com/SOPTIM/OpenCGMES"
     },
     "engines": {
-        "vscode": "^1.75.0",
+        "vscode": "^1.90.0",
         "node": ">=20.18.1"
     },
     "categories": [
@@ -511,7 +511,7 @@
                 "cimnotebook.rdfArchitectUrl": {
                     "type": "string",
                     "default": "",
-                    "markdownDescription": "URL of a running [RDFArchitect](https://github.com/SOPTIM/RDFArchitect) instance (e.g. `http://localhost:3000`), shown by the **CIMNotebook: Open RDFArchitect** command. RDFArchitect is not bundled \u2014 point this at a local or hosted deployment."
+                    "markdownDescription": "URL of a running [RDFArchitect](https://github.com/SOPTIM/RDFArchitect) 2.0+ instance (e.g. `http://localhost:3000`), shown by the **CIMNotebook: Open RDFArchitect** command. RDFArchitect is not bundled — point this at a local or hosted deployment."
                 },
                 "cimnotebook.trace.server": {
                     "type": "string",
@@ -545,7 +545,7 @@
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "@types/node": "^24.0.0",
-        "@types/vscode": "^1.75.0",
+        "@types/vscode": "~1.90.0",
         "esbuild": "^0.28.0",
         "eslint": "^10.5.0",
         "eslint-config-prettier": "^10.1.8",

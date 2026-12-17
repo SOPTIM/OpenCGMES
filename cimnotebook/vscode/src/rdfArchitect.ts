@@ -73,34 +73,49 @@ export function escapeHtml(text: string): string {
     return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c] ?? c);
 }
 
+/** Where in RDFArchitect a term should open: every part narrows the lookup, and all are optional. */
+export interface TermLocation {
+    workspace?: string;
+    schema?: string;
+    /** A snapshot to load first, for a term whose schema was read from one. */
+    snapshot?: string;
+}
+
 /**
  * RDFArchitect's deep link for a term. Every kind of term uses the `class` parameter: a class opens
  * itself, an attribute, association or enum entry opens the class declaring it.
  *
- * `dataset` and `graph` narrow the lookup — a term is routinely declared in several profiles, and
- * without them RDFArchitect opens whichever graph of whichever dataset it finds it in first.
+ * `workspace` and `schema` narrow the lookup — a term is routinely declared in several profiles,
+ * and without them RDFArchitect opens whichever schema of whichever workspace it finds it in first.
+ * With a `snapshot`, the link is a snapshot link (`/?snapshot=`), which RDFArchitect 2.0 loads into
+ * the session before opening the same parameters: the snapshot was read by the language server in
+ * a session of its own, and the panel's may never have loaded it.
  */
-export function termDeepLink(base: string, iri: string, dataset?: string, graph?: string): string {
+export function termDeepLink(base: string, iri: string, location: TermLocation = {}): string {
     const url = new URL(base);
-    url.pathname = `${url.pathname.replace(/\/+$/, "")}/mainpage`;
+    const root = url.pathname.replace(/\/+$/, "");
+    url.pathname = location.snapshot ? `${root}/` : `${root}/mainpage`;
+    if (location.snapshot) {
+        url.searchParams.set("snapshot", location.snapshot);
+    }
+    if (location.workspace) {
+        url.searchParams.set("workspace", location.workspace);
+    }
+    if (location.schema) {
+        url.searchParams.set("schema", location.schema);
+    }
     url.searchParams.set("class", iri);
-    if (dataset) {
-        url.searchParams.set("dataset", dataset);
-    }
-    if (graph) {
-        url.searchParams.set("graph", graph);
-    }
     return url.toString();
 }
 
 /**
- * Dataset name for an imported schema: the config file's directory name, sanitised.
+ * Workspace name for an imported schema: the config file's directory name, sanitised.
  *
- * A relative path has no directory to name it after — `path.dirname` answers "." — and a dataset
+ * A relative path has no directory to name it after — `path.dirname` answers "." — and a workspace
  * called "." is not a name anybody asked for. The IntelliJ plugin resolves the same case to the
  * fallback, and the two should not disagree about what a workspace is called.
  */
-export function datasetNameFor(configFile: string): string {
+export function workspaceNameFor(configFile: string): string {
     const dir = path.basename(path.dirname(configFile));
     if (dir === "" || dir === "." || dir === "..") {
         return "cimnotebook";
@@ -112,12 +127,13 @@ export function datasetNameFor(configFile: string): string {
  * The name RDFArchitect gives a snapshot once it is loaded, which is what the address bar shows and
  * what the language server parses back into a snapshot token — the two have to agree.
  */
-export function snapshotDatasetName(dataset: string, token: string): string {
-    return `SNAPSHOT_${dataset}_${token}`;
+export function snapshotWorkspaceName(workspace: string, token: string): string {
+    return `SNAPSHOT_${workspace}_${token}`;
 }
 
 /**
- * The fields of a term link's path — `class`, and where known `base`, `dataset` and `graph` — or
+ * The fields of a term link's path — `class`, and where known `base`, `workspace`, `schema` and
+ * `snapshot` — or
  * undefined when it is not one. The payload is the language server's percent-encoded `key=value`
  * directive, Base64url-encoded so that decoding the URI cannot tear an encoded value apart; both
  * sides have to read it the same way.
@@ -139,20 +155,18 @@ export function parseTermLink(linkPath: string): Map<string, string> | undefined
 }
 
 /**
- * The dataset names in a `GET /api/datasets` response. Current instances list each dataset as a
- * `{name, prefixes, readOnly}` object; older ones served bare strings.
+ * The workspace names in a `GET /api/workspaces` response, which lists each workspace as a
+ * `{name, readOnly, prefixes}` object.
  */
-export function datasetNames(listing: unknown): string[] {
+export function workspaceNames(listing: unknown): string[] {
     if (!Array.isArray(listing)) {
         return [];
     }
     return listing
         .map((entry: unknown) =>
-            typeof entry === "string"
-                ? entry
-                : typeof entry === "object" && entry !== null && "name" in entry
-                  ? String((entry as { name: unknown }).name)
-                  : "",
+            typeof entry === "object" && entry !== null && "name" in entry
+                ? String((entry as { name: unknown }).name)
+                : "",
         )
         .filter((name) => name !== "");
 }
@@ -168,7 +182,16 @@ interface PrefixBinding {
     fileNames: string[];
 }
 
-/** RDFArchitect's import job status (`GET .../graphs/content/imports/<jobId>`), as far as it is read. */
+/** What one file of an import could not carry over: a resource, and why. */
+interface UncarriedItem {
+    resource: string;
+    reason?: string | null;
+}
+
+/**
+ * RDFArchitect's import job status (`GET /api/workspaces/<ws>/imports/<jobId>`), as far as it is
+ * read. What a finished import of schema files wrote is under `outcome`.
+ */
 export interface ImportJobStatus {
     state:
         | "RUNNING"
@@ -179,10 +202,14 @@ export interface ImportJobStatus {
         | "FAILED";
     files?: {
         fileName: string;
-        state: "PENDING" | "RUNNING" | "IMPORTED" | "FAILED" | "SKIPPED";
+        state: "PENDING" | "RUNNING" | "IMPORTED" | "SCANNED" | "FAILED" | "SKIPPED";
     }[];
-    failedImports?: string[];
-    warnings?: { fileName: string; undisplayableProperties: string[] }[];
+    outcome?: {
+        kind?: string;
+        schemaNames?: string[];
+        failedFileNames?: string[];
+        warnings?: { fileName: string; schemaName?: string | null; items?: UncarriedItem[] }[];
+    } | null;
     prefixComparison?: {
         prefix: string;
         workspace: PrefixBinding | null;
@@ -233,9 +260,91 @@ export function defaultPrefixDecisions(status: ImportJobStatus): string[] {
         });
 }
 
-/** The properties a finished import stored but RDFArchitect will not display, one line per file. */
-export function undisplayableProperties(status: ImportJobStatus): string[] {
-    return (status.warnings ?? [])
-        .filter((w) => w.undisplayableProperties.length > 0)
-        .map((w) => `${w.fileName}: ${w.undisplayableProperties.join(", ")}`);
+/** The files a finished import could not parse. */
+export function failedFiles(status: ImportJobStatus): string[] {
+    return status.outcome?.failedFileNames ?? [];
+}
+
+/**
+ * What a finished import stored but could not carry over as the file had it, one line per file:
+ * each resource, and why where RDFArchitect says so.
+ */
+export function uncarriedItems(status: ImportJobStatus): string[] {
+    return (status.outcome?.warnings ?? [])
+        .filter((w) => (w.items ?? []).length > 0)
+        .map(
+            (w) =>
+                `${w.fileName}: ${(w.items ?? [])
+                    .map((i) => (i.reason ? `${i.resource} (${i.reason})` : i.resource))
+                    .join(", ")}`,
+        );
+}
+
+/**
+ * What an instance's answer to `GET /api/session`, sent with a remembered session id, says about
+ * that session.
+ *
+ * RDFArchitect answers with the id of the session the request belongs to, and gives a request whose
+ * session it does not know a new one — so a different id means the remembered session is gone.
+ * Anything else (an error status, an answer without an id, no answer at all) says nothing about
+ * it: an instance that is briefly down must not cost the user a session that is still there.
+ */
+export function sessionVerdict(
+    status: number | undefined,
+    body: unknown,
+    id: string,
+): "alive" | "gone" | "unknown" {
+    if (status === undefined || status < 200 || status >= 300) {
+        return "unknown";
+    }
+    const answered =
+        typeof body === "object" && body !== null && "id" in body
+            ? (body as { id: unknown }).id
+            : undefined;
+    if (typeof answered !== "string" || answered === "") {
+        return "unknown";
+    }
+    return answered === id ? "alive" : "gone";
+}
+
+/** The slice of a VS Code `CancellationToken` a request needs, so this file stays vscode-free. */
+export interface Cancellation {
+    readonly isCancellationRequested: boolean;
+    onCancellationRequested(listener: () => void): { dispose(): void };
+}
+
+/**
+ * The signal one request to RDFArchitect runs under: aborted after {@code timeoutMs}, or as soon as
+ * {@code cancellation} is requested. Covers reading the body too, which a deadline checked between
+ * requests cannot: a connection that stalls mid-response would otherwise hold its caller for good.
+ */
+export function requestSignal(timeoutMs: number, cancellation?: Cancellation): AbortSignal {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    if (!cancellation) {
+        return timeout;
+    }
+    const cancelled = new AbortController();
+    if (cancellation.isCancellationRequested) {
+        cancelled.abort();
+    } else {
+        const subscription = cancellation.onCancellationRequested(() => {
+            subscription.dispose();
+            cancelled.abort();
+        });
+    }
+    return AbortSignal.any([timeout, cancelled.signal]);
+}
+
+/**
+ * Replaces every occurrence of a secret in {@code text}. The language client's trace records the
+ * complete parameters of every request, including the session id handed to the language server.
+ */
+export function redactSecrets(text: string, secrets: Iterable<string>): string {
+    let redacted = text;
+    for (const secret of secrets) {
+        if (secret) {
+            redacted = redacted.split(secret).join("[redacted]");
+        }
+    }
+    return redacted;
 }

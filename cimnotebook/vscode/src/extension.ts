@@ -30,10 +30,10 @@ import {
     TransportKind,
 } from "vscode-languageclient/node";
 import {
-    datasetNameFor,
-    datasetNames,
+    type Cancellation,
     defaultPrefixDecisions,
     escapeHtml,
+    failedFiles,
     importProgress,
     type ImportJobStatus,
     localNameOf,
@@ -41,9 +41,15 @@ import {
     originOf,
     parseTermLink,
     RDFA_TERM_SCHEME,
-    snapshotDatasetName,
+    redactSecrets,
+    requestSignal,
+    sessionVerdict,
+    snapshotWorkspaceName,
     termDeepLink,
-    undisplayableProperties,
+    type TermLocation,
+    uncarriedItems,
+    workspaceNameFor,
+    workspaceNames,
 } from "./rdfArchitect";
 
 import { registerNotebookSerializers } from "./notebook/serializers";
@@ -255,8 +261,8 @@ function doActivate(context: vscode.ExtensionContext, connectionStore: Connectio
             void sendConnectionToServer(connectedSession);
         }
     });
-    // A backend session outlives the editor, so a workspace that was reading live datasets can
-    // keep doing so without opening the panel again — once the server is up to be told about it.
+    // A backend session outlives the editor, so a project that was validating against a live
+    // RDFArchitect workspace can keep doing so without opening the panel again — once the server is up to be told about it.
     client.start().then(
         () => {
             // The notebook defaults live in workspace state, so a freshly started server knows
@@ -459,7 +465,7 @@ async function openInRdfArchitect(): Promise<void> {
     try {
         const known = await termAtPosition(editor.document, pos);
         if (known) {
-            await openTermInRdfArchitect(known.baseUrl, known.dataset, known.iri, known.profiles);
+            await openTermInRdfArchitect(known.baseUrl, known.location, known.iri, known.profiles);
             return;
         }
         const base = await resolveRdfArchitectUrl();
@@ -493,7 +499,7 @@ async function termAtPosition(
     doc: vscode.TextDocument,
     pos: vscode.Position,
 ): Promise<
-    { baseUrl: string; dataset?: string; iri: string; profiles: TermProfile[] } | undefined
+    { baseUrl: string; location: TermLocation; iri: string; profiles: TermProfile[] } | undefined
 > {
     const found = await rdfArchitectTerms(doc);
     const term = found?.terms.find(
@@ -505,13 +511,16 @@ async function termAtPosition(
     if (!found || !term) {
         return undefined;
     }
-    // Without a connected session the server cannot say which instance holds the dataset; the
+    // Without a connected session the server cannot say which instance holds the workspace; the
     // action's own fallback (the setting, prompting if unset) takes it from here.
     const base = found.baseUrl ?? (await resolveRdfArchitectUrl());
     return base
         ? {
               baseUrl: base,
-              dataset: found.dataset ?? undefined,
+              location: {
+                  workspace: found.workspace ?? undefined,
+                  snapshot: found.snapshot ?? undefined,
+              },
               iri: term.iri,
               profiles: term.profiles ?? [],
           }
@@ -523,12 +532,12 @@ async function termAtPosition(
  * from, so this lands in the RDFArchitect the document is actually validated against, whatever the
  * `cimnotebook.rdfArchitectUrl` setting says.
  *
- * A term declared in several profiles is ambiguous — without saying which graph to open,
+ * A term declared in several profiles is ambiguous — without saying which schema to open,
  * RDFArchitect shows whichever one it finds the term in first — so the choice is put to the user.
  */
 async function openTermInRdfArchitect(
     base: string,
-    dataset: string | undefined,
+    location: TermLocation,
     iri: string,
     profiles: TermProfile[] = [],
 ): Promise<void> {
@@ -539,7 +548,7 @@ async function openTermInRdfArchitect(
     if (profiles.length > 1 && !profile) {
         return; // dismissed
     }
-    const url = termDeepLink(base, iri, dataset, profile?.graph);
+    const url = termDeepLink(base, iri, { ...location, schema: profile?.schema });
     showRdfArchitectPanel(base, url, true, iri);
 }
 
@@ -547,7 +556,7 @@ async function openTermInRdfArchitect(
 async function pickProfile(iri: string, profiles: TermProfile[]): Promise<TermProfile | undefined> {
     const items = profiles.map((profile) => ({
         label: profile.label,
-        description: profile.graph,
+        description: profile.schema,
         profile,
     }));
     const picked = await vscode.window.showQuickPick(items, {
@@ -558,18 +567,20 @@ async function pickProfile(iri: string, profiles: TermProfile[]): Promise<TermPr
     return picked?.profile;
 }
 
-/** One profile a term is declared in, and the RDFArchitect graph holding that profile. */
+/** One profile a term is declared in, and the RDFArchitect schema holding that profile. */
 interface TermProfile {
     label: string;
-    graph: string;
+    schema: string;
 }
 
 /** A document's terms and the RDFArchitect instance its schema comes from. */
 interface RdfArchitectTerms {
     /** Absent when the config names a workspace without saying which instance holds it. */
     baseUrl?: string | null;
-    /** Absent when the schema is a snapshot link, which every session names differently. */
-    dataset?: string | null;
+    /** Absent when the schema is read from a snapshot link, which names no workspace. */
+    workspace?: string | null;
+    /** The snapshot the schema is read from, to load before opening a term; absent when live. */
+    snapshot?: string | null;
     terms: {
         line: number;
         startCharacter: number;
@@ -642,7 +653,11 @@ function openRdfArchitectFromDefinition(editor: vscode.TextEditor | undefined): 
         );
         return;
     }
-    const url = termDeepLink(base, iri, fields.get("dataset"), fields.get("graph"));
+    const url = termDeepLink(base, iri, {
+        workspace: fields.get("workspace"),
+        schema: fields.get("schema"),
+        snapshot: fields.get("snapshot"),
+    });
     showRdfArchitectPanel(base, url, true, iri);
 }
 
@@ -662,10 +677,8 @@ function closeTabsOf(uri: vscode.Uri): void {
 
 /**
  * "Send Schema to RDFArchitect": asks the language server for the workspace schema files
- * (`cimvocabcheck.schemaInfo`), imports them into a fresh RDFArchitect session as a read-only
- * dataset, snapshots that dataset, and opens the snapshot link in the webview panel — the
- * embedded browser session loads the snapshot and selects the dataset, so the workspace schema is
- * browsable without a manual import.
+ * (`cimvocabcheck.schemaInfo`) and imports them into RDFArchitect as a workspace, which the panel
+ * then opens — see {@link importSchemaAndSnapshot} for where it lands.
  */
 async function sendSchemaToRdfArchitect(termIri?: string): Promise<void> {
     if (!client) {
@@ -716,6 +729,20 @@ async function sendSchemaToRdfArchitect(termIri?: string): Promise<void> {
             vscode.window.showInformationMessage(`CIMNotebook: ${err.message}`);
             return;
         }
+        if (err instanceof WorkspaceExistsError) {
+            const show = "Show in RDFArchitect";
+            const choice = await vscode.window.showInformationMessage(
+                `CIMNotebook: RDFArchitect already has workspace "${err.workspace}" in this ` +
+                    "session, so it is not overwritten: edits made there are what validation reads. " +
+                    "To start over from the schema files, delete the workspace in RDFArchitect and " +
+                    "send the schema again.",
+                show,
+            );
+            if (choice === show) {
+                showRdfArchitectPanel(base, workspaceLink(base, err.workspace, termIri), true);
+            }
+            return;
+        }
         const msg = err instanceof Error ? err.message : String(err);
         out.appendLine(`Send Schema to RDFArchitect failed: ${msg}`);
         vscode.window.showErrorMessage(`CIMNotebook: Send Schema to RDFArchitect failed: ${msg}`);
@@ -742,15 +769,34 @@ async function workspaceSchemaInfo(): Promise<
         : undefined;
 }
 
+/** Thrown when the connected session already holds the workspace a send would import into. */
+class WorkspaceExistsError extends Error {
+    constructor(readonly workspace: string) {
+        super(`RDFArchitect already has workspace "${workspace}"`);
+    }
+}
+
+/** The panel link that opens a workspace of its session, landing on {@code termIri} when given. */
+function workspaceLink(base: string, workspace: string, termIri?: string): string {
+    const url = new URL(base);
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/mainpage`;
+    url.searchParams.set("workspace", workspace);
+    if (termIri) {
+        url.searchParams.set("class", termIri);
+    }
+    return url.toString();
+}
+
 /**
  * Imports the schema files into RDFArchitect and returns the link to open, plus the record of what
  * was sent.
  *
  * Where they land depends on whether the panel's session is connected. With one, the REST calls run
- * in that session and the dataset stays editable, so later edits are read live. Without one they
- * run in a fresh, empty session of their own, and a read-only snapshot is the cross-session bridge
- * into whatever session the panel gets. Either way the dataset is built from scratch, so re-sending
- * an updated schema needs no cleanup of the previous one.
+ * in that session and the workspace stays editable, so later edits are read live — and a workspace
+ * of that name already there is left alone ({@link WorkspaceExistsError}): RDFArchitect would add
+ * the files next to its schemas rather than replace them, and what was edited there is what
+ * validation reads. Without a connected session the calls run in a fresh, empty session of their
+ * own, and a read-only snapshot is the cross-session bridge into whatever session the panel gets.
  */
 async function importSchemaAndSnapshot(
     base: string,
@@ -762,11 +808,14 @@ async function importSchemaAndSnapshot(
 ): Promise<{ url: string; record: SchemaHandoff; notes: string[] }> {
     const session = connectedSession?.url === base ? connectedSession.id : undefined;
     const api = new RdfArchitectClient(base, session);
-    const dataset = datasetNameFor(configFile);
+    const workspace = workspaceNameFor(configFile);
+    if (session && (await api.listWorkspaces(token)).includes(workspace)) {
+        throw new WorkspaceExistsError(workspace);
+    }
     progress?.report({ message: `Uploading ${schemaFiles.length} schema file(s)…` });
     // The import's files fill the bar; the snapshot that may follow is quick and only gets a line.
     let shown = 0;
-    const notes = await api.importGraphs(dataset, schemaFiles, {
+    const notes = await api.importSchemas(workspace, schemaFiles, {
         cancellation: token,
         onProgress: (status) => {
             const { message, fraction } = importProgress(status);
@@ -776,34 +825,36 @@ async function importSchemaAndSnapshot(
         },
     });
     for (const note of notes) {
-        out.warn(`RDFArchitect import into "${dataset}": ${note}`);
+        out.warn(`RDFArchitect import into "${workspace}": ${note}`);
     }
-    const url = new URL(base);
+    let url: string;
     let snapshot: string | undefined;
     if (session) {
-        // The import landed in the panel's own session, so it can simply open the dataset — and
+        // The import landed in the panel's own session, so it can simply open the workspace — and
         // because it stays editable there, changes are picked up live by the language server.
-        url.searchParams.set("dataset", dataset);
+        url = workspaceLink(base, workspace, termIri);
     } else {
         // No connected window: bridge into whatever session the panel gets via a snapshot, and
         // keep that copy read-only since nothing would ever read edits back out of it.
         progress?.report({ message: "Creating snapshot…" });
-        await api.disableEditing(dataset);
-        snapshot = await api.createSnapshot(dataset);
-        url.searchParams.set("snapshot", snapshot);
-        // RDFArchitect loads a snapshot under SNAPSHOT_<dataset>_<token>; preselect it.
-        url.searchParams.set("dataset", snapshotDatasetName(dataset, snapshot));
-    }
-    // Sending the schema because a term could not be found: land on that term afterwards.
-    if (termIri) {
-        url.searchParams.set("class", termIri);
+        await api.disableEditing(workspace, token);
+        snapshot = await api.createSnapshot(workspace, token);
+        // RDFArchitect loads a snapshot as SNAPSHOT_<workspace>_<token> and then opens the
+        // parameters the link carries; preselect that workspace, and the term asked for if any.
+        const link = new URL(base);
+        link.searchParams.set("snapshot", snapshot);
+        link.searchParams.set("workspace", snapshotWorkspaceName(workspace, snapshot));
+        if (termIri) {
+            link.searchParams.set("class", termIri);
+        }
+        url = link.toString();
     }
     return {
-        url: url.toString(),
+        url,
         notes,
         record: {
             url: base,
-            dataset,
+            workspace,
             snapshot,
             fingerprint: await schemaFingerprint(schemaFiles),
             sentAt: new Date().toISOString(),
@@ -877,7 +928,7 @@ let connectionStatus: vscode.StatusBarItem | undefined;
 /**
  * Connects the RDFArchitect window the panel shows to the language server.
  *
- * Datasets in RDFArchitect belong to a browser session and are never published, so validating
+ * Workspaces in RDFArchitect belong to a browser session and are never published, so validating
  * against the model *as it is being edited* means reading that session. The embedded app reports
  * which session it uses (see {@link rdfArchitectHtml}), and this hands it to the server, which then
  * resolves `"rdfArchitect": "<workspace>"` against it. The id is a credential for that session: it
@@ -894,10 +945,53 @@ async function connectRdfArchitectSession(url: string, id: string): Promise<void
     updateConnectionStatus();
 }
 
+/** Every session id handed to the language server, so the trace can leave them out. */
+const sentSessionIds = new Set<string>();
+
+/**
+ * {@code channel}, with every secret {@code secrets} names replaced in what is written to it. Wraps
+ * every writing method, not only the one the language client uses today.
+ */
+function redactingChannel(
+    channel: vscode.LogOutputChannel,
+    secrets: () => Iterable<string>,
+): vscode.LogOutputChannel {
+    const writers = new Set([
+        "append",
+        "appendLine",
+        "replace",
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+    ]);
+    return new Proxy(channel, {
+        get(target, property) {
+            const value: unknown = Reflect.get(target, property, target);
+            if (typeof value !== "function") {
+                return value;
+            }
+            if (typeof property === "string" && writers.has(property)) {
+                return (message: unknown, ...rest: unknown[]) =>
+                    value.call(
+                        target,
+                        typeof message === "string" ? redactSecrets(message, secrets()) : message,
+                        ...rest,
+                    );
+            }
+            return value.bind(target);
+        },
+    });
+}
+
 /** Tells the language server which window to read, or that there is none. */
 async function sendConnectionToServer(session: RdfArchitectSession | undefined): Promise<void> {
     if (!client) {
         return;
+    }
+    if (session) {
+        sentSessionIds.add(session.id);
     }
     try {
         await client.sendRequest("workspace/executeCommand", {
@@ -915,48 +1009,59 @@ async function sendConnectionToServer(session: RdfArchitectSession | undefined):
  *
  * A backend session outlives the browser that created it, but not the backend itself — and a
  * webview that lost its cookie silently gets a *new* session. Asking the instance which session
- * the id names distinguishes the two: a different answer means the remembered one is gone.
+ * the id names distinguishes the two: a different answer means the remembered one is gone. No
+ * answer means nothing either way, so the session is kept and used: an instance that is briefly
+ * down must not cost a session it still holds, and the language server retries a failed read.
+ *
+ * @returns what the instance said, or undefined when nothing was remembered
  */
-async function restoreRdfArchitectSession(): Promise<void> {
+async function restoreRdfArchitectSession(): Promise<"alive" | "gone" | "unknown" | undefined> {
     const remembered = await rememberedSession();
     if (!remembered) {
-        return;
+        return undefined;
     }
-    if (await sessionIsAlive(remembered)) {
-        connectedSession = remembered;
-        await sendConnectionToServer(remembered);
-        out.appendLine(`Reconnected to the RDFArchitect session at ${remembered.url}.`);
-    } else {
+    const verdict = await sessionState(remembered);
+    if (verdict === "gone") {
         await rememberSession(undefined);
         // The server may still hold it, from before the instance restarted.
         await sendConnectionToServer(undefined);
         out.appendLine(
             "The remembered RDFArchitect session is gone — open the panel to reconnect.",
         );
+    } else {
+        connectedSession = remembered;
+        await sendConnectionToServer(remembered);
+        out.appendLine(
+            verdict === "alive"
+                ? `Reconnected to the RDFArchitect session at ${remembered.url}.`
+                : `Could not check the RDFArchitect session at ${remembered.url}; keeping it.`,
+        );
     }
     updateConnectionStatus();
+    return verdict;
 }
 
-/** Whether the instance still knows this session (it answers with the id of the caller's own). */
-async function sessionIsAlive(session: RdfArchitectSession): Promise<boolean> {
+/** How long a check of a single, small answer may take before the instance counts as silent. */
+const PROBE_TIMEOUT_MS = 10_000;
+
+/** What the instance says about a remembered session; see {@link sessionVerdict}. */
+async function sessionState(session: RdfArchitectSession): Promise<"alive" | "gone" | "unknown"> {
     try {
         const api = `${new URL(session.url).toString().replace(/\/+$/, "")}/api`;
         const res = await fetch(`${api}/session`, {
             headers: { Cookie: `${RDFA_SESSION_COOKIE}=${session.id}` },
+            signal: requestSignal(PROBE_TIMEOUT_MS),
         });
-        if (!res.ok) {
-            return false;
-        }
-        return ((await res.json()) as { id?: string }).id === session.id;
+        return sessionVerdict(res.status, res.ok ? await res.json() : undefined, session.id);
     } catch {
-        return false;
+        return "unknown";
     }
 }
 
 /**
  * Explains why the panel could not report a session, which decides what the user can do about it.
  *
- * The app answering is not something the panel can force: an instance that predates live datasets
+ * The app answering is not something the panel can force: an instance that predates live workspaces
  * has no session endpoint at all, and a newer one stays silent unless its deployment opted into the
  * handshake. Probing the endpoint from here tells the two apart — this session is not the panel's,
  * but its existence is what is being asked.
@@ -968,7 +1073,7 @@ async function reportMissingSession(base: string): Promise<void> {
     const api = `${new URL(base).toString().replace(/\/+$/, "")}/api`;
     let reason: string;
     try {
-        const res = await fetch(`${api}/session`);
+        const res = await fetch(`${api}/session`, { signal: requestSignal(PROBE_TIMEOUT_MS) });
         reason = res.ok
             ? "the instance did not report its session to the panel — its deployment has to set " +
               "PUBLIC_EMBED_SESSION_HANDSHAKE=true for an embedded view to ask"
@@ -988,8 +1093,17 @@ async function reportMissingSession(base: string): Promise<void> {
 /** Reconnects on demand: re-probes the remembered session, else opens the panel to get a new one. */
 async function reconnectRdfArchitect(): Promise<void> {
     connectedSession = undefined;
-    await restoreRdfArchitectSession();
-    if (connectedSession) {
+    const verdict = await restoreRdfArchitectSession();
+    // Set by the restore, which the compiler cannot see through.
+    const restored = connectedSession as RdfArchitectSession | undefined;
+    if (verdict === "unknown" && restored) {
+        vscode.window.showWarningMessage(
+            `CIMNotebook: RDFArchitect at ${restored.url} did not answer; the session is kept ` +
+                "and used again once it does.",
+        );
+        return;
+    }
+    if (restored) {
         return;
     }
     if (rdfArchitectPanel) {
@@ -1028,7 +1142,7 @@ function updateConnectionStatus(): void {
 interface SchemaHandoff {
     /** The instance the schema went to; a different URL means a different (empty) RDFArchitect. */
     url: string;
-    dataset: string;
+    workspace: string;
     /** The snapshot bridging into the panel's session, or undefined when it went to that session. */
     snapshot?: string;
     fingerprint: string;
@@ -1042,12 +1156,13 @@ const HANDOFF_OPT_OUT_KEY = "cimnotebook.rdfArchitect.handoff.optOut";
  * Offers to send the workspace schema when the RDFArchitect panel opens, so the feature does not
  * depend on the user knowing that the command exists.
  *
- * The extension's REST calls and the panel's embedded browser are *different* backend sessions, so
- * there is no way to ask RDFArchitect whether the panel can see the schema. What can be checked is
- * what this workspace sent: the snapshot is the bridge, and it still resolves as long as the
- * backend has it — an instance that restarted loses in-memory snapshots, which reads exactly like
- * never having imported. Beyond that, the schema files are fingerprinted so a schema edited after
- * the last send offers an update instead of silently serving a stale model.
+ * With a connected session, the panel's session is the one that matters: a workspace of that name
+ * already there is the user's working copy — edited there, and read live by validation — so
+ * nothing is offered at all. Otherwise what can be checked is what this workspace sent: the
+ * snapshot is the bridge, and it still resolves as long as the backend has it — an instance that
+ * restarted loses in-memory snapshots, which reads exactly like never having imported. Beyond that,
+ * the schema files are fingerprinted so a schema edited after the last send offers an update
+ * instead of silently serving a stale model.
  *
  * @param base the RDFArchitect instance the panel was opened against
  * @param termIri a term the user was trying to reach, re-opened after an import
@@ -1061,9 +1176,20 @@ async function offerSchemaSync(base: string, termIri?: string): Promise<void> {
         if (!info) {
             return;
         }
+        const session = connectedSession?.url === base ? connectedSession.id : undefined;
+        if (session) {
+            const workspace = workspaceNameFor(info.configFile);
+            if (
+                (await new RdfArchitectClient(base, session).listWorkspaces()).includes(workspace)
+            ) {
+                return;
+            }
+        }
         const previous = extensionContext.workspaceState.get<SchemaHandoff>(HANDOFF_KEY);
         const inSync =
-            previous?.url === base && (await handoffIsAlive(base, previous)) ? previous : undefined;
+            !session && previous?.url === base && (await snapshotLoads(base, previous))
+                ? previous
+                : undefined;
         const fingerprint = await schemaFingerprint(info.schemaFiles);
         if (inSync?.fingerprint === fingerprint) {
             return;
@@ -1090,24 +1216,19 @@ async function offerSchemaSync(base: string, termIri?: string): Promise<void> {
 }
 
 /**
- * Whether what was sent is still over there — which differs by how it was sent: a snapshot has to
- * still load (loading it into this throwaway session is the probe), while a dataset sent into the
- * connected window has to still be in that window's session.
+ * Whether the snapshot a send bridged through still loads — loading it into a throwaway session is
+ * the probe. A send into the connected session made no snapshot, and is checked by name instead.
  */
-async function handoffIsAlive(base: string, handoff: SchemaHandoff): Promise<boolean> {
+async function snapshotLoads(base: string, handoff: SchemaHandoff): Promise<boolean> {
+    if (!handoff.snapshot) {
+        return false;
+    }
     try {
         const api = `${new URL(base).toString().replace(/\/+$/, "")}/api`;
-        if (handoff.snapshot) {
-            const res = await fetch(`${api}/snapshots/${encodeURIComponent(handoff.snapshot)}`);
-            return res.ok;
-        }
-        if (connectedSession?.url !== base) {
-            return false;
-        }
-        const res = await fetch(`${api}/datasets`, {
-            headers: { Cookie: `${RDFA_SESSION_COOKIE}=${connectedSession.id}` },
+        const res = await fetch(`${api}/snapshots/${encodeURIComponent(handoff.snapshot)}`, {
+            signal: requestSignal(PROBE_TIMEOUT_MS),
         });
-        return res.ok && datasetNames(await res.json()).includes(handoff.dataset);
+        return res.ok;
     } catch {
         return false;
     }
@@ -1127,13 +1248,23 @@ async function schemaFingerprint(files: string[]): Promise<string> {
 const IMPORT_POLL_INTERVAL_MS = 300;
 const IMPORT_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** Thrown when the user cancels an import; the graphs imported up to then are kept. */
+/**
+ * How long one request may take. The upload carries every schema file, so it gets the time a slow
+ * link needs for megabytes; everything else is a small answer.
+ */
+const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Thrown when the user cancels an import; the schemas imported up to then are kept. */
 class ImportCancelledError extends Error {}
 
 /**
- * Minimal client for the RDFArchitect REST API. RDFArchitect scopes datasets to the backend
- * session (`RDFA_SESSION_ID` cookie), so the cookie returned by the first response is replayed on
- * every subsequent request to keep all calls in one session.
+ * Minimal client for the public REST API of RDFArchitect 2.0. RDFArchitect scopes workspaces to the
+ * backend session (`RDFA_SESSION_ID` cookie), so the cookie returned by the first response is
+ * replayed on every subsequent request to keep all calls in one session.
+ *
+ * Every request runs under a timeout and, where given, the caller's cancellation, which also covers
+ * reading the answer: a deadline checked only between requests cannot stop one that stalls.
  */
 class RdfArchitectClient {
     private readonly api: string;
@@ -1141,7 +1272,7 @@ class RdfArchitectClient {
 
     /**
      * @param sessionId a session to work in (the embedded view's), instead of a fresh one of our
-     *     own — what puts an imported dataset where the user can actually see and edit it
+     *     own — what puts an imported workspace where the user can actually see and edit it
      */
     constructor(base: string, sessionId?: string) {
         this.api = `${new URL(base).toString().replace(/\/+$/, "")}/api`;
@@ -1150,33 +1281,51 @@ class RdfArchitectClient {
         }
     }
 
+    /** The workspaces of the session. */
+    async listWorkspaces(cancellation?: Cancellation): Promise<string[]> {
+        const res = await this.request("/workspaces", { method: "GET" }, { cancellation });
+        return workspaceNames(await res.json());
+    }
+
     /**
-     * Imports the files as graphs of the dataset (replacing graphs of the same name) and waits for
-     * the import to finish. RDFArchitect imports as a background job of the session: started with
-     * a POST, followed by polling its status, which is handed to {@code onProgress} as it changes.
+     * Imports the files as schemas of the workspace and waits for the import to finish.
+     * RDFArchitect imports as a background job of the session: started with a POST, followed by
+     * polling its status, which is handed to {@code onProgress} as it changes.
      *
-     * @returns notes worth showing the user: prefix conflicts decided here, and properties that
-     *     were stored but which RDFArchitect will not display
+     * @returns notes worth showing the user: prefix conflicts decided here, and what was stored but
+     *     could not be carried over as the file had it
      * @throws ImportCancelledError when {@code cancellation} is requested; the job is cancelled
-     *     too, keeping the graphs imported so far
+     *     too, keeping the schemas imported so far
      */
-    async importGraphs(
-        dataset: string,
+    async importSchemas(
+        workspace: string,
         files: string[],
         options: {
             onProgress?: (status: ImportJobStatus) => void;
-            cancellation?: { readonly isCancellationRequested: boolean };
+            cancellation?: Cancellation;
         } = {},
     ): Promise<string[]> {
+        const cancellation = options.cancellation;
+        const cancelled = () =>
+            new ImportCancelledError(
+                "Sending the schema was cancelled; the files imported so far stay in " +
+                    `RDFArchitect workspace "${workspace}".`,
+            );
         const form = new FormData();
         for (const file of files) {
             const data = await fs.promises.readFile(file);
             form.append("files", new Blob([data]), path.basename(file));
         }
-        const imports = `/datasets/${encodeURIComponent(dataset)}/graphs/content/imports`;
-        const started = await this.request(imports, { method: "POST", body: form });
+        const ws = `/workspaces/${encodeURIComponent(workspace)}`;
+        const started = await this.request(
+            `${ws}/schemas/content/imports`,
+            { method: "POST", body: form },
+            { cancellation, timeoutMs: UPLOAD_TIMEOUT_MS },
+        ).catch((err: unknown) => {
+            throw cancellation?.isCancellationRequested ? cancelled() : err;
+        });
         const { jobId } = (await started.json()) as { jobId: string };
-        const job = `${imports}/${encodeURIComponent(jobId)}`;
+        const job = `${ws}/imports/${encodeURIComponent(jobId)}`;
         const deadline = Date.now() + IMPORT_TIMEOUT_MS;
         const notes: string[] = [];
         let prefixesResolved = false;
@@ -1184,23 +1333,24 @@ class RdfArchitectClient {
         try {
             for (;;) {
                 const status = (await (
-                    await this.request(job, { method: "GET" })
+                    await this.request(job, { method: "GET" }, { cancellation })
                 ).json()) as ImportJobStatus;
                 settled = ["COMPLETED", "FAILED", "CANCELLED"].includes(status.state);
                 options.onProgress?.(status);
                 switch (status.state) {
-                    case "COMPLETED":
-                        if (status.failedImports?.length) {
-                            throw new Error(
-                                `RDFArchitect could not parse: ${status.failedImports.join(", ")}`,
-                            );
+                    case "COMPLETED": {
+                        const failed = failedFiles(status);
+                        if (failed.length) {
+                            throw new Error(`RDFArchitect could not parse: ${failed.join(", ")}`);
                         }
                         notes.push(
-                            ...undisplayableProperties(status).map(
-                                (line) => `stored, but not displayed by RDFArchitect: ${line}`,
+                            ...uncarriedItems(status).map(
+                                (line) =>
+                                    `stored, but not carried over as the file has it: ${line}`,
                             ),
                         );
                         return notes;
+                    }
                     case "FAILED":
                     case "CANCELLED":
                         throw new Error(
@@ -1215,47 +1365,68 @@ class RdfArchitectClient {
                         if (!prefixesResolved) {
                             prefixesResolved = true;
                             notes.push(...defaultPrefixDecisions(status));
-                            await this.request(`${job}/prefix-resolutions`, {
-                                method: "PUT",
-                                headers: { "Content-Type": "application/json" },
-                                body: "[]",
-                            });
+                            await this.request(
+                                `${job}/prefix-resolutions`,
+                                {
+                                    method: "PUT",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: "[]",
+                                },
+                                { cancellation },
+                            );
                         }
                         break;
                 }
-                if (options.cancellation?.isCancellationRequested) {
-                    throw new ImportCancelledError(
-                        "Sending the schema was cancelled; the files imported so far stay in " +
-                            `RDFArchitect workspace "${dataset}".`,
-                    );
+                if (cancellation?.isCancellationRequested) {
+                    throw cancelled();
                 }
                 if (Date.now() > deadline) {
                     throw new Error("RDFArchitect import did not finish in time");
                 }
                 await new Promise((resolve) => setTimeout(resolve, IMPORT_POLL_INTERVAL_MS));
             }
+        } catch (err) {
+            // A request the cancellation aborted fails with an AbortError; report what it was.
+            throw cancellation?.isCancellationRequested && !(err instanceof ImportCancelledError)
+                ? cancelled()
+                : err;
         } finally {
             // Given up on (cancelled, timed out, unreachable): stop the job rather than leave it
-            // importing into a workspace nobody waits for.
+            // importing into a workspace nobody waits for. Not under the cancellation, which is
+            // what got us here, but bounded all the same.
             if (!settled) {
                 await this.request(job, { method: "DELETE" }).catch(() => undefined);
             }
         }
     }
 
-    /** Marks the dataset read-only (DELETE on the readonly resource disables editing). */
-    async disableEditing(dataset: string): Promise<void> {
-        await this.request(`/datasets/${encodeURIComponent(dataset)}/readonly`, {
-            method: "DELETE",
-        });
+    /** Marks the workspace read-only (DELETE on the readonly resource disables editing). */
+    async disableEditing(workspace: string, cancellation?: Cancellation): Promise<void> {
+        await this.request(
+            `/workspaces/${encodeURIComponent(workspace)}/readonly`,
+            { method: "DELETE" },
+            { cancellation },
+        );
     }
 
-    async createSnapshot(dataset: string): Promise<string> {
-        const res = await this.request("/snapshots", { method: "POST", body: dataset });
+    async createSnapshot(workspace: string, cancellation?: Cancellation): Promise<string> {
+        const res = await this.request(
+            "/snapshots",
+            { method: "POST", body: workspace },
+            { cancellation },
+        );
         return (await res.text()).trim();
     }
 
-    private async request(pathname: string, init: RequestInit): Promise<Response> {
+    /**
+     * Sends one request in the client's session. The signal stays on the response, so reading its
+     * body is bounded by the same timeout and cancellation as the request itself.
+     */
+    private async request(
+        pathname: string,
+        init: RequestInit,
+        options: { cancellation?: Cancellation; timeoutMs?: number } = {},
+    ): Promise<Response> {
         const headers = new Headers(init.headers);
         if (this.cookies.size > 0) {
             headers.set(
@@ -1263,7 +1434,8 @@ class RdfArchitectClient {
                 [...this.cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; "),
             );
         }
-        const res = await fetch(this.api + pathname, { ...init, headers });
+        const signal = requestSignal(options.timeoutMs ?? REQUEST_TIMEOUT_MS, options.cancellation);
+        const res = await fetch(this.api + pathname, { ...init, headers, signal });
         for (const setCookie of res.headers.getSetCookie()) {
             const [pair] = setCookie.split(";");
             const eq = pair.indexOf("=");
@@ -1280,8 +1452,6 @@ class RdfArchitectClient {
         return res;
     }
 }
-
-/** RDFArchitect's term deep link: {@code <base>/mainpage?class=<iri>} takes any schema term. */
 
 /**
  * Reveals the singleton RDFArchitect panel. With {@code navigate}, the embedded app is (re)loaded
@@ -1429,7 +1599,7 @@ function rdfArchitectHtml(url: string): string {
     <script nonce="${nonce}">
         const vscodeApi = acquireVsCodeApi();
         const appOrigin = ${JSON.stringify(origin)};
-        // Datasets belong to the embedded app's backend session, so the language server needs that
+        // Workspaces belong to the embedded app's backend session, so the language server needs that
         // session to read them. The app answers this request when its deployment allows it
         // (PUBLIC_EMBED_SESSION_HANDSHAKE); we retry because it may not be listening yet.
         let sessionAsked = 0;
@@ -1556,7 +1726,10 @@ function buildClient(serverJar: string, context: vscode.ExtensionContext): Langu
         synchronize: {
             fileEvents: vscode.workspace.createFileSystemWatcher("**/opencgmes.{jsonc,json}"),
         },
-        traceOutputChannel: traceChannel,
+        // With cimnotebook.trace.server at "verbose" the client records every request in full,
+        // including the RDFArchitect session id it hands the server: a credential, in a log that
+        // gets attached to bug reports.
+        traceOutputChannel: redactingChannel(traceChannel, () => sentSessionIds),
     };
 
     return new LanguageClient("cimnotebook", CHANNEL, serverOptions, clientOptions);

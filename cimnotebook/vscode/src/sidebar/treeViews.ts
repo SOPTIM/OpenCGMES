@@ -666,7 +666,7 @@ async function editSchemasDirectory(): Promise<void> {
 async function editRdfArchitect(): Promise<void> {
     const state = await readConfig();
     const typed = await vscode.window.showInputBox({
-        title: "RDFArchitect model (dataset name, or a ?dataset=/?snapshot= link)",
+        title: "RDFArchitect model (workspace name, or a ?workspace=/?snapshot= link)",
         prompt: "Leave empty to validate against schema files instead.",
         value: state.model.rdfArchitect ?? "",
         placeHolder: "cgmes-3.0",

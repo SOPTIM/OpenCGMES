@@ -47,7 +47,7 @@ Right-click a SPARQL query (or run **CIMNotebook: Explain Query (Algebra Plan)**
 
 ### RDFArchitect view
 
-[RDFArchitect](https://github.com/SOPTIM/RDFArchitect) is SOPTIM's open-source web editor for RDFS schemas with CIM extensions. Run **CIMNotebook: Open RDFArchitect** to embed a running RDFArchitect instance in an editor panel and browse or edit schema diagrams without leaving VS Code, or **CIMNotebook: Open RDFArchitect in Browser** to open it in the system browser. Right-click a CIM term in a query or shape and choose **Open in RDFArchitect** to jump straight to that class and its package diagram (the class is looked up across the schemas loaded in the RDFArchitect session). Run **CIMNotebook: Send Schema to RDFArchitect** to import the project's configured schema files (from `opencgmes.jsonc`) into RDFArchitect and open it — editable when the panel's session is connected, read-only otherwise — no manual import needed; after that, **Open in RDFArchitect** finds every class of your profiles. RDFArchitect is not bundled — point the `cimnotebook.rdfArchitectUrl` setting at a local or hosted instance (e.g. `http://localhost:3000`).
+[RDFArchitect](https://github.com/SOPTIM/RDFArchitect) is SOPTIM's open-source web editor for RDFS schemas with CIM extensions. Run **CIMNotebook: Open RDFArchitect** to embed a running RDFArchitect instance in an editor panel and browse or edit schema diagrams without leaving VS Code, or **CIMNotebook: Open RDFArchitect in Browser** to open it in the system browser. Right-click a CIM term in a query or shape and choose **Open in RDFArchitect** to jump straight to that class and its package diagram (the class is looked up across the schemas loaded in the RDFArchitect session). Run **CIMNotebook: Send Schema to RDFArchitect** to import the project's configured schema files (from `opencgmes.jsonc`) into RDFArchitect and open it — editable when the panel's session is connected, read-only otherwise — no manual import needed; after that, **Open in RDFArchitect** finds every class of your profiles. RDFArchitect is not bundled, and 2.0 or later is needed — point the `cimnotebook.rdfArchitectUrl` setting at a local or hosted instance (e.g. `http://localhost:3000`).
 
 ### SPARQL Notebook support
 
@@ -63,7 +63,7 @@ The endpoint can be a **local schema file** (`.ttl`, `.rdf`, `.owl` — resolved
 ## Requirements
 
 - **Java 21 or later** must be available on your system. The extension launches the language server as a Java process.
-- **VS Code 1.75** or later.
+- **VS Code 1.90** or later.
 
 ## Quick start
 

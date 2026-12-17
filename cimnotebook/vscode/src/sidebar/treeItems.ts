@@ -180,8 +180,8 @@ export function schemasDirectoryDescription(
 }
 
 /**
- * The `rdfArchitect` row: a dataset name is read from the RDFArchitect view open in the IDE, a
- * link (`?dataset=` or `?snapshot=`) from the instance it names — which the description says,
+ * The `rdfArchitect` row: a workspace name is read from the RDFArchitect view open in the IDE, a
+ * link (`?workspace=` or `?snapshot=`) from the instance it names — which the description says,
  * because the difference decides whether the feature works without the view.
  */
 export function rdfArchitectDescription(value: string | undefined): string {
