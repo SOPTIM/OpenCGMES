@@ -25,9 +25,9 @@
  * Only a value that actually changed is touched; a field cleared in the form removes
  * the property. Connections are diffed entry-by-entry and field-by-field (keyed by
  * {@link ConnectionModel.rawIndex}), so comments between entries, fields the form does
- * not know, and entries the lenient parse skips all survive an edit. The remaining
- * caveat: rewriting the *schemas* array replaces it wholesale, so comments inside that
- * one array are lost.
+ * not know, and entries the lenient parse skips all survive an edit. Template graph
+ * placeholders are diffed key by key the same way. The remaining caveat: rewriting the
+ * *schemas* array replaces it wholesale, so comments inside that one array are lost.
  */
 
 import { applyEdits, modify, parse } from "jsonc-parser";
@@ -60,6 +60,10 @@ export interface ConfigModel {
     standardVocabulary?: string;
     schemasDirectory?: string;
     schemas?: string[];
+    /** `cimvocabcheck.templates.root`: the folder `{{include:…}}` paths resolve against. */
+    templatesRoot?: string;
+    /** `cimvocabcheck.templates.graphs`: `{{graph:<name>}}` placeholder → graph IRI. */
+    templateGraphs?: Record<string, string>;
     // "cimnotebook" section
     queryTimeoutSeconds?: number;
     maxRows?: number;
@@ -72,12 +76,15 @@ const FORMATTING = { formattingOptions: { insertSpaces: true, tabSize: 2 } };
 export function parseConfigModel(text: string): ConfigModel {
     const root = (parse(text, [], { allowTrailingComma: true }) ?? {}) as Record<string, unknown>;
     const vocab = asObject(root["cimvocabcheck"]);
+    const templates = asObject(vocab["templates"]);
     const notebook = asObject(root["cimnotebook"]);
     return {
         strictness: asString(vocab["strictness"]),
         standardVocabulary: asString(vocab["standardVocabulary"]),
         schemasDirectory: asString(vocab["schemasDirectory"]),
         schemas: asStringArray(vocab["schemas"]),
+        templatesRoot: asString(templates["root"]),
+        templateGraphs: asStringMap(templates["graphs"]),
         queryTimeoutSeconds: asNumber(notebook["queryTimeoutSeconds"]),
         maxRows: asNumber(notebook["maxRows"]),
         connections: asConnections(notebook["connections"]),
@@ -120,6 +127,12 @@ export function applyConfigModel(text: string, model: ConfigModel): string {
         undefinedIfEmpty(model.schemas),
         !sameJson(undefinedIfEmpty(model.schemas), before.schemas),
     );
+    set(
+        ["cimvocabcheck", "templates", "root"],
+        emptyToUndefined(model.templatesRoot),
+        emptyToUndefined(model.templatesRoot) !== before.templatesRoot,
+    );
+    result = applyTemplateGraphs(result, model.templateGraphs ?? {}, before.templateGraphs);
     set(
         ["cimnotebook", "queryTimeoutSeconds"],
         model.queryTimeoutSeconds,
@@ -192,6 +205,48 @@ function applyConnections(
     return result;
 }
 
+/**
+ * Applies graph placeholder changes key by key, so comments and the other entries of the
+ * `graphs` object survive. Removing the last placeholder removes the `graphs` object; the
+ * `templates` block itself stays, since its presence also switches on template fragment
+ * validation.
+ */
+function applyTemplateGraphs(
+    text: string,
+    after: Record<string, string>,
+    before: Record<string, string> | undefined,
+): string {
+    let result = text;
+    const path = ["cimvocabcheck", "templates", "graphs"];
+    const edit = (segments: string[], value: unknown): void => {
+        result = applyEdits(result, modify(result, segments, value, FORMATTING));
+    };
+
+    const wanted = Object.entries(after)
+        .map(([name, graph]) => [name.trim(), graph.trim()] as const)
+        .filter(([name, graph]) => name !== "" && graph !== "");
+    if (wanted.length === 0) {
+        if (before !== undefined && Object.keys(before).length > 0) {
+            edit(path, undefined);
+        }
+        return result;
+    }
+
+    const beforeGraphs = before ?? {};
+    const wantedNames = new Set(wanted.map(([name]) => name));
+    for (const name of Object.keys(beforeGraphs)) {
+        if (!wantedNames.has(name)) {
+            edit([...path, name], undefined);
+        }
+    }
+    for (const [name, graph] of wanted) {
+        if (beforeGraphs[name] !== graph) {
+            edit([...path, name], graph);
+        }
+    }
+    return result;
+}
+
 type EditableFields = ReturnType<typeof editableFields>;
 
 /** A connection's form-editable fields in their normalized written form, for field diffing. */
@@ -254,6 +309,20 @@ function asStringArray(value: unknown): string[] | undefined {
     }
     const strings = value.filter((v): v is string => typeof v === "string");
     return strings.length > 0 ? strings : undefined;
+}
+
+/** The string-valued entries of an object, in file order; `undefined` when it is no object. */
+function asStringMap(value: unknown): Record<string, string> | undefined {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return undefined;
+    }
+    const map: Record<string, string> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry === "string") {
+            map[key] = entry;
+        }
+    }
+    return map;
 }
 
 function asConnections(value: unknown): ConnectionModel[] | undefined {

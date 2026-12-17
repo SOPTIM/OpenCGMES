@@ -32,6 +32,12 @@ enum ErrorCode {
   PARSE_ERROR,
 
   /**
+   * A query template directive in the cell cannot be expanded: a missing template file, an unmapped
+   * graph placeholder, an include cycle.
+   */
+  TEMPLATE_ERROR,
+
+  /**
    * The cell parsed as a SPARQL Update, but its target cannot execute updates: an HTTP target
    * without an update endpoint (see {@link ExecuteTarget#updateUrl()}), or a read-only local-file
    * target.

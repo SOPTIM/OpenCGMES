@@ -1,0 +1,3 @@
+?subject cim:IdentifiedObject.mRID ?mRID .
+?subject cim:IdentifiedObject.name ?name .
+?subject cim:IdentifiedObject.description ?description .

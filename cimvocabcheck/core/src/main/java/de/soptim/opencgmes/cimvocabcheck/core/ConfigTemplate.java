@@ -74,7 +74,17 @@ public final class ConfigTemplate {
           // --- Custom CIM namespaces ----------------------------------------------------
           // Map non-standard "cim" namespace URIs to the built-in profile shape that matches
           // their ontology conventions: "cim16" (CGMES 2.4.15), "cim17"/"cim18" (CGMES 3.0+).
-          // "cimNamespaces": { "http://example.org/CIM-Custom#": "cim17" }
+          // "cimNamespaces": { "http://example.org/CIM-Custom#": "cim17" },
+
+          // --- Query templates ----------------------------------------------------------
+          // Queries can pull in shared fragments with {{include:<path>}} (rename a variable
+          // of the template with {{include:<path>|?subject=?machine}}) and name graphs with
+          // {{graph:<name>}}. Include paths resolve against "root", relative to this file
+          // (default: this file's folder); "graphs" maps each placeholder to its graph IRI.
+          // "templates": {
+          //   "root": ".",
+          //   "graphs": { "example": "http://example.org/graphs/EQ" }
+          // }
         }
 
         // CIM Notebooks (VS Code) read the "cimnotebook" section: named connections that

@@ -107,11 +107,20 @@ status-bar button and **CIMNotebook: Set Cell Endpoint…** pick the target, and
 **CIMNotebook: Set/Clear Connection Credentials…** manage basic-auth secrets. See
 [CIM Notebooks](/cimnotebook/notebooks).
 
+### Query templates
+
+Queries and notebook cells can include shared template files with `{{include:<path>}}` —
+renaming the template's variables with `{{include:<path>|?subject=?machine}}` — and name graphs
+with `{{graph:<name>}}` placeholders mapped in `opencgmes.jsonc`. Templates are expanded before a
+query is validated or a cell runs; findings in included text are reported on the include
+directive. See [Query templates](/cimnotebook/query-templates).
+
 ### Configuration sidebar
 
 The **CIMNotebook** icon in the activity bar opens three native, collapsible sections for
 the workspace's [`opencgmes.jsonc`](/cimvocabcheck/configuration): **Connections**,
-**Validation** (strictness, standard-vocabulary check, schemas directory, schema files),
+**Validation** (strictness, standard-vocabulary check, schemas directory, schema files, and
+the query templates root and graph placeholders),
 and **Notebook Execution** (query timeout, max rows). Each row shows its current value —
 click a row to edit it with a QuickPick or input box, use the `+` button in a section's
 title bar (or on **Schema files**) to add an entry, and hover a row for inline edit /

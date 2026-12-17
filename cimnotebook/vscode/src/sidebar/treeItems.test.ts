@@ -31,7 +31,10 @@ import {
     standardVocabularyValueToWrite,
     strictnessDescription,
     strictnessValueToWrite,
+    templatesRootDescription,
     validateConnectionName,
+    validateGraphPlaceholderName,
+    validateGraphTarget,
     validateOptionalUrl,
     validatePositiveIntegerOrEmpty,
     validateRequiredUrl,
@@ -160,5 +163,33 @@ describe("numberSettingDescription / validatePositiveIntegerOrEmpty", () => {
         assert.ok(validatePositiveIntegerOrEmpty("-1"));
         assert.ok(validatePositiveIntegerOrEmpty("abc"));
         assert.ok(validatePositiveIntegerOrEmpty("4.5"));
+    });
+});
+
+describe("query templates", () => {
+    it("an unset root means the config folder", () => {
+        assert.equal(templatesRootDescription(undefined), "not set (config folder)");
+        assert.equal(templatesRootDescription("  "), "not set (config folder)");
+        assert.equal(templatesRootDescription("sparql/lib"), "sparql/lib");
+    });
+
+    it("placeholder names must fit into {{graph:<name>}} and be unique", () => {
+        assert.equal(validateGraphPlaceholderName("example", ["eq"]), undefined);
+        assert.ok(validateGraphPlaceholderName(" ", []));
+        assert.ok(validateGraphPlaceholderName("two words", []));
+        assert.ok(validateGraphPlaceholderName("a|b", []));
+        assert.ok(validateGraphPlaceholderName("a}", []));
+        assert.ok(validateGraphPlaceholderName("eq", ["eq"]));
+        assert.equal(validateGraphPlaceholderName("eq", ["eq"], "eq"), undefined, "own name");
+    });
+
+    it("a placeholder maps to an absolute IRI or a variable", () => {
+        assert.equal(validateGraphTarget("http://example.org/graphs/EQ"), undefined);
+        assert.equal(validateGraphTarget("<urn:uuid:1234>"), undefined);
+        assert.equal(validateGraphTarget("?g"), undefined);
+        assert.ok(validateGraphTarget(""));
+        assert.ok(validateGraphTarget("EQ"));
+        assert.ok(validateGraphTarget("http://example.org/a b"));
+        assert.ok(validateGraphTarget("?"));
     });
 });

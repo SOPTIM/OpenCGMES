@@ -209,6 +209,72 @@ describe("applyConfigModel", () => {
         assert.equal(parsedBack.connections?.find((c) => c.name === "new")?.default, true);
     });
 
+    const TEMPLATES = `{
+  "cimvocabcheck": {
+    "templates": {
+      "root": "sparql",
+      "graphs": {
+        // keep me: graph comment
+        "eq": "http://example.org/graphs/EQ",
+        "tp": "http://example.org/graphs/TP"
+      }
+    }
+  }
+}
+`;
+
+    it("reads the templates root and graph placeholders", () => {
+        const model = parseConfigModel(TEMPLATES);
+        assert.equal(model.templatesRoot, "sparql");
+        assert.deepEqual(model.templateGraphs, {
+            eq: "http://example.org/graphs/EQ",
+            tp: "http://example.org/graphs/TP",
+        });
+        assert.equal(parseConfigModel(CONFIG).templateGraphs, undefined);
+        assert.equal(applyConfigModel(TEMPLATES, model), TEMPLATES, "unchanged model is a no-op");
+    });
+
+    it("creates the templates block when a root or placeholder is first set", () => {
+        const model = parseConfigModel(CONFIG);
+        model.templatesRoot = " . ";
+        model.templateGraphs = { example: "http://example.org/graphs/EQ" };
+
+        const result = applyConfigModel(CONFIG, model);
+
+        assert.ok(result.includes("keep me: strictness comment"));
+        const parsedBack = parseConfigModel(result);
+        assert.equal(parsedBack.templatesRoot, ".");
+        assert.deepEqual(parsedBack.templateGraphs, { example: "http://example.org/graphs/EQ" });
+    });
+
+    it("edits, renames and removes placeholders key by key, keeping comments", () => {
+        const model = parseConfigModel(TEMPLATES);
+        model.templateGraphs = {
+            eq: "http://example.org/graphs/EQ2",
+            topology: "http://example.org/graphs/TP",
+        };
+
+        const result = applyConfigModel(TEMPLATES, model);
+
+        assert.ok(result.includes("keep me: graph comment"));
+        assert.deepEqual(parseConfigModel(result).templateGraphs, {
+            eq: "http://example.org/graphs/EQ2",
+            topology: "http://example.org/graphs/TP",
+        });
+    });
+
+    it("drops the graphs object with its last placeholder but keeps the templates block", () => {
+        const model = parseConfigModel(TEMPLATES);
+        model.templateGraphs = {};
+        model.templatesRoot = undefined;
+
+        const result = applyConfigModel(TEMPLATES, model);
+
+        assert.ok(!result.includes('"graphs"'));
+        assert.ok(!result.includes('"root"'));
+        assert.ok(result.includes('"templates"'), "the block still switches templates on");
+    });
+
     it("builds a full config from empty text", () => {
         const model: ConfigModel = {
             strictness: "strict",

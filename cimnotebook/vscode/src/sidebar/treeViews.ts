@@ -56,7 +56,10 @@ import {
     strictnessDescription,
     strictnessValueToWrite,
     STRICTNESS_LEVELS,
+    templatesRootDescription,
     validateConnectionName,
+    validateGraphPlaceholderName,
+    validateGraphTarget,
     validateOptionalUrl,
     validatePositiveIntegerOrEmpty,
     validateRequiredUrl,
@@ -82,6 +85,10 @@ const EDIT_STANDARD_VOCABULARY_COMMAND = "cimnotebook.config.editStandardVocabul
 const EDIT_SCHEMAS_DIRECTORY_COMMAND = "cimnotebook.config.editSchemasDirectory";
 const ADD_SCHEMA_FILE_COMMAND = "cimnotebook.config.addSchemaFile";
 const REMOVE_SCHEMA_FILE_COMMAND = "cimnotebook.config.removeSchemaFile";
+const EDIT_TEMPLATES_ROOT_COMMAND = "cimnotebook.config.editTemplatesRoot";
+const ADD_TEMPLATE_GRAPH_COMMAND = "cimnotebook.config.addTemplateGraph";
+const EDIT_TEMPLATE_GRAPH_COMMAND = "cimnotebook.config.editTemplateGraph";
+const REMOVE_TEMPLATE_GRAPH_COMMAND = "cimnotebook.config.removeTemplateGraph";
 const EDIT_QUERY_TIMEOUT_COMMAND = "cimnotebook.config.editQueryTimeout";
 const EDIT_MAX_ROWS_COMMAND = "cimnotebook.config.editMaxRows";
 
@@ -172,19 +179,39 @@ interface SchemaFileNode {
     openUri: vscode.Uri;
 }
 
+/** A `{{graph:<name>}}` placeholder row of the query templates group. */
+interface TemplateGraphNode {
+    kind: "templateGraph";
+    name: string;
+    graph: string;
+}
+
 type ValidationNode =
     | { kind: "strictness"; description: string }
     | { kind: "standardVocabulary"; description: string }
     | { kind: "schemasDirectory"; description: string }
     | { kind: "schemasParent"; files: SchemaFileNode[] }
-    | SchemaFileNode;
+    | SchemaFileNode
+    | { kind: "templatesParent"; configured: boolean; children: ValidationNode[] }
+    | { kind: "templatesRoot"; description: string }
+    | { kind: "templateGraphsParent"; graphs: TemplateGraphNode[] }
+    | TemplateGraphNode;
 
 class ValidationProvider implements vscode.TreeDataProvider<ValidationNode> {
     constructor(readonly onDidChangeTreeData: vscode.Event<void>) {}
 
     async getChildren(node?: ValidationNode): Promise<ValidationNode[]> {
         if (node) {
-            return node.kind === "schemasParent" ? node.files : [];
+            switch (node.kind) {
+                case "schemasParent":
+                    return node.files;
+                case "templatesParent":
+                    return node.children;
+                case "templateGraphsParent":
+                    return node.graphs;
+                default:
+                    return [];
+            }
         }
         const { model, uri, exists } = await readConfig();
         if (!exists) {
@@ -209,6 +236,26 @@ class ValidationProvider implements vscode.TreeDataProvider<ValidationNode> {
                 description: schemasDirectoryDescription(model.schemasDirectory, files.length),
             },
             { kind: "schemasParent", files },
+            {
+                kind: "templatesParent",
+                configured: model.templatesRoot !== undefined || model.templateGraphs !== undefined,
+                children: [
+                    {
+                        kind: "templatesRoot",
+                        description: templatesRootDescription(model.templatesRoot),
+                    },
+                    {
+                        kind: "templateGraphsParent",
+                        graphs: Object.entries(model.templateGraphs ?? {}).map(
+                            ([name, graph]): TemplateGraphNode => ({
+                                kind: "templateGraph",
+                                name,
+                                graph,
+                            }),
+                        ),
+                    },
+                ],
+            },
         ];
     }
 
@@ -248,6 +295,45 @@ class ValidationProvider implements vscode.TreeDataProvider<ValidationNode> {
                     title: "Open Schema File",
                     command: "vscode.open",
                     arguments: [node.openUri],
+                };
+                return item;
+            }
+            case "templatesParent": {
+                const item = new vscode.TreeItem(
+                    "Query templates",
+                    node.configured
+                        ? vscode.TreeItemCollapsibleState.Expanded
+                        : vscode.TreeItemCollapsibleState.Collapsed,
+                );
+                item.contextValue = "templatesParent";
+                item.tooltip =
+                    "{{include:<path>}} and {{graph:<name>}} directives in SPARQL queries and cells";
+                return item;
+            }
+            case "templatesRoot":
+                return leaf("Templates root", node.description, {
+                    command: EDIT_TEMPLATES_ROOT_COMMAND,
+                    contextValue: "templatesRoot",
+                    icon: "folder",
+                });
+            case "templateGraphsParent": {
+                const item = new vscode.TreeItem(
+                    "Graph placeholders",
+                    vscode.TreeItemCollapsibleState.Expanded,
+                );
+                item.contextValue = "templateGraphsParent";
+                return item;
+            }
+            case "templateGraph": {
+                const item = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.None);
+                item.description = node.graph;
+                item.tooltip = `{{graph:${node.name}}} → ${node.graph}`;
+                item.iconPath = new vscode.ThemeIcon("symbol-variable");
+                item.contextValue = "templateGraph";
+                item.command = {
+                    title: "Edit Graph Placeholder",
+                    command: EDIT_TEMPLATE_GRAPH_COMMAND,
+                    arguments: [node],
                 };
                 return item;
             }
@@ -346,6 +432,18 @@ function registerCommands(context: vscode.ExtensionContext, refresh: () => Promi
         ),
         vscode.commands.registerCommand(REMOVE_SCHEMA_FILE_COMMAND, (n?: SchemaFileNode) =>
             removeSchemaFile(n).then(refresh),
+        ),
+        vscode.commands.registerCommand(EDIT_TEMPLATES_ROOT_COMMAND, () =>
+            editTemplatesRoot().then(refresh),
+        ),
+        vscode.commands.registerCommand(ADD_TEMPLATE_GRAPH_COMMAND, () =>
+            editTemplateGraph().then(refresh),
+        ),
+        vscode.commands.registerCommand(EDIT_TEMPLATE_GRAPH_COMMAND, (n?: TemplateGraphNode) =>
+            n ? editTemplateGraph(n).then(refresh) : undefined,
+        ),
+        vscode.commands.registerCommand(REMOVE_TEMPLATE_GRAPH_COMMAND, (n?: TemplateGraphNode) =>
+            removeTemplateGraph(n).then(refresh),
         ),
         vscode.commands.registerCommand(EDIT_QUERY_TIMEOUT_COMMAND, () =>
             editQueryTimeout().then(refresh),
@@ -685,6 +783,96 @@ async function removeSchemaFile(node?: SchemaFileNode): Promise<void> {
             list.splice(index, 1);
         }
         m.schemas = list;
+    });
+}
+
+// ---- query templates ------------------------------------------------------------------------
+
+async function editTemplatesRoot(): Promise<void> {
+    const state = await readConfig();
+    const configDir = vscode.Uri.joinPath(state.uri, "..");
+    const choice = await vscode.window.showQuickPick(
+        [
+            { label: "$(folder-opened) Browse for a folder…", action: "browse" as const },
+            {
+                label: "$(discard) Clear (use the config file's folder)",
+                action: "clear" as const,
+            },
+            { label: "$(edit) Type a path…", action: "type" as const },
+        ],
+        { title: "Templates root" },
+    );
+    if (!choice) {
+        return;
+    }
+    let value: string | undefined;
+    if (choice.action === "browse") {
+        value = await pickWorkspaceFolder({ baseUri: configDir, title: "Templates root" });
+        if (value === undefined) {
+            return;
+        }
+    } else if (choice.action === "type") {
+        const typed = await vscode.window.showInputBox({
+            title: "Templates root (relative to the config file)",
+            value: state.model.templatesRoot ?? "",
+            placeHolder: ".",
+        });
+        if (typed === undefined) {
+            return;
+        }
+        value = typed;
+    } else {
+        value = "";
+    }
+    await updateConfig(state, (m) => {
+        m.templatesRoot = value?.trim() ? value.trim() : undefined;
+    });
+}
+
+/** Adds a graph placeholder, or edits (and possibly renames) `node`. */
+async function editTemplateGraph(node?: TemplateGraphNode): Promise<void> {
+    const state = await readConfig();
+    const existingNames = Object.keys(state.model.templateGraphs ?? {});
+    const name = await vscode.window.showInputBox({
+        title: node
+            ? `Edit graph placeholder "${node.name}" — name`
+            : "New graph placeholder — name",
+        prompt: "Queries write it as {{graph:<name>}}",
+        value: node?.name ?? "",
+        placeHolder: "example",
+        validateInput: (v) => validateGraphPlaceholderName(v, existingNames, node?.name),
+    });
+    if (name === undefined) {
+        return;
+    }
+    const graph = await vscode.window.showInputBox({
+        title: `Graph for {{graph:${name.trim()}}}`,
+        value: node?.graph ?? "",
+        placeHolder: "http://example.org/graphs/EQ",
+        validateInput: validateGraphTarget,
+    });
+    if (graph === undefined) {
+        return;
+    }
+    await updateConfig(state, (m) => {
+        const graphs = { ...(m.templateGraphs ?? {}) };
+        if (node && node.name !== name.trim()) {
+            delete graphs[node.name];
+        }
+        graphs[name.trim()] = graph.trim();
+        m.templateGraphs = graphs;
+    });
+}
+
+async function removeTemplateGraph(node?: TemplateGraphNode): Promise<void> {
+    if (!node) {
+        return;
+    }
+    const state = await readConfig();
+    await updateConfig(state, (m) => {
+        const graphs = { ...(m.templateGraphs ?? {}) };
+        delete graphs[node.name];
+        m.templateGraphs = graphs;
     });
 }
 
