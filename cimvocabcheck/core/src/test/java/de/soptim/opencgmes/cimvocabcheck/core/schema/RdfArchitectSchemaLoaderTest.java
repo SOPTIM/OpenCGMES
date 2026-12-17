@@ -406,6 +406,33 @@ public class RdfArchitectSchemaLoaderTest {
     }
   }
 
+  /**
+   * A borrowed session is a credential for the instance it was borrowed from. A redirect to another
+   * origin — a single sign-on page in front of the instance, say — must not carry it there: the
+   * HTTP client drops a {@code Cookie} header set on the request when a redirect leaves its origin.
+   */
+  @Test
+  public void neverForwardsABorrowedSessionToAnotherOrigin() throws IOException {
+    HttpServer proxy = redirectingProxy(302);
+    try {
+      // The stub behind the redirect is another origin (another port), as far as cookies go.
+      assertThrows(
+          RdfArchitectException.class,
+          () ->
+              RdfArchitectSchemaLoader.load(
+                  RdfArchitectSource.parse(proxyUrl(proxy) + "/?workspace=" + LIVE_WORKSPACE),
+                  Duration.ofSeconds(10),
+                  SESSION));
+
+      assertFalse("the redirect target was reached", requested.isEmpty());
+      assertTrue(
+          "the borrowed session must not reach another origin: " + cookies,
+          cookies.stream().noneMatch(c -> c.contains(SESSION)));
+    } finally {
+      proxy.stop(0);
+    }
+  }
+
   /** A 3xx nobody followed is still a redirect: reported as one, not parsed as the payload. */
   @Test
   public void reportsARedirectItCannotFollow() throws IOException {
