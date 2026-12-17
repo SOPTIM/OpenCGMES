@@ -212,7 +212,8 @@ async function fileExists(uri: vscode.Uri): Promise<boolean> {
 /**
  * Sends the current selection (or the whole document when nothing is selected) to the language
  * server's `cimvocabcheck.explainQuery` command and opens the returned algebra plan in a read-only
- * editor tab beside the query.
+ * editor tab beside the query. The document URI lets the server expand the query's templates
+ * against the config that applies to the document.
  */
 async function explainQuery(): Promise<void> {
     if (!client) {
@@ -229,7 +230,7 @@ async function explainQuery(): Promise<void> {
     try {
         const plan = await client.sendRequest<string>("workspace/executeCommand", {
             command: "cimvocabcheck.explainQuery",
-            arguments: [text],
+            arguments: [text, editor.document.uri.toString()],
         });
         const doc = await vscode.workspace.openTextDocument({
             content: plan ?? "(no plan returned)",

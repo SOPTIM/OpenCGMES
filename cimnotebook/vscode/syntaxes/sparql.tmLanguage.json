@@ -5,6 +5,7 @@
     "fileTypes": ["rq", "sparql"],
     "patterns": [
         { "include": "#comment" },
+        { "include": "#template" },
         { "include": "#directive" },
         { "include": "#variable" },
         { "include": "#iri" },
@@ -21,6 +22,19 @@
     ],
     "repository": {
         "comment": { "include": "source.turtle#comment" },
+        "template": {
+            "comment": "Query template directives: {{include:<path>|?var=<value>}} and {{graph:<name>}}.",
+            "name": "meta.template.sparql",
+            "match": "(\\{\\{)\\s*(include|graph)\\s*(:)([^{}\\r\\n|]*)((?:\\|[^{}\\r\\n]*)?)(\\}\\})",
+            "captures": {
+                "1": { "name": "punctuation.definition.template.begin.sparql" },
+                "2": { "name": "keyword.control.directive.template.sparql" },
+                "3": { "name": "punctuation.separator.template.sparql" },
+                "4": { "name": "string.unquoted.template.sparql" },
+                "5": { "patterns": [{ "include": "#variable" }, { "include": "#iri" }] },
+                "6": { "name": "punctuation.definition.template.end.sparql" }
+            }
+        },
         "directive": { "include": "source.turtle#directive" },
         "iri": { "include": "source.turtle#iri" },
         "blank-node-label": { "include": "source.turtle#blank-node-label" },

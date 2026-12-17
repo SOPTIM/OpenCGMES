@@ -53,6 +53,11 @@ class ExplainQueryAction : AnAction() {
         val text =
             editor.selectionModel.selectedText?.takeIf { it.isNotBlank() }
                 ?: editor.document.text
+        // The document URI lets the server expand the query's templates against its config.
+        val documentUri =
+            e.getData(CommonDataKeys.VIRTUAL_FILE)?.let { file ->
+                runCatching { file.toNioPath().toUri().toString() }.getOrNull()
+            }
 
         LanguageServerManager
             .getInstance(project)
@@ -64,7 +69,7 @@ class ExplainQueryAction : AnAction() {
                     )
                 }
                 item.workspaceService.executeCommand(
-                    ExecuteCommandParams(CMD_EXPLAIN_QUERY, listOf<Any>(text)),
+                    ExecuteCommandParams(CMD_EXPLAIN_QUERY, listOfNotNull<Any>(text, documentUri)),
                 )
             }.whenComplete { result, error ->
                 ApplicationManager.getApplication().invokeLater {

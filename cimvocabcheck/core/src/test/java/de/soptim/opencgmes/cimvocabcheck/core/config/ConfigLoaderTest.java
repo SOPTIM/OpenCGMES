@@ -110,6 +110,25 @@ public class ConfigLoaderTest {
   }
 
   @Test
+  public void readsTheTemplatesBlock() throws Exception {
+    String json =
+        """
+        {
+          "cimvocabcheck": {
+            "templates": {
+              "root": "sparql",
+              "graphs": { "example": "http://example.org/graphs/EQ" }
+            }
+          }
+        }
+        """;
+    Path file = write(tmp.getRoot().toPath(), json);
+    CimvocabcheckConfig cfg = ConfigLoader.load(file);
+    assertEquals("sparql", cfg.templates().root());
+    assertEquals("http://example.org/graphs/EQ", cfg.templates().graphs().get("example"));
+  }
+
+  @Test
   public void missingSectionYieldsEmptyConfig() throws Exception {
     Path file = write(tmp.getRoot().toPath(), "{ \"otherTool\": { \"x\": 1 } }");
     CimvocabcheckConfig cfg = ConfigLoader.load(file);

@@ -24,7 +24,10 @@ import de.soptim.opencgmes.cimvocabcheck.core.ConfigTemplate;
 import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationApi;
 import de.soptim.opencgmes.cimvocabcheck.core.config.ConfigLoader;
 import de.soptim.opencgmes.cimvocabcheck.core.explain.QueryExplanation;
+import de.soptim.opencgmes.cimvocabcheck.core.template.QueryTemplates;
+import de.soptim.opencgmes.cimvocabcheck.core.template.TemplateExpansion;
 import de.soptim.opencgmes.cimvocabcheck.lsp.notebook.NotebookCommandHandler;
+import de.soptim.opencgmes.cimvocabcheck.lsp.template.TemplatesConfigLoader;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.eclipse.lsp4j.DidChangeConfigurationParams;
@@ -122,10 +125,18 @@ final class SparqlWorkspaceService implements WorkspaceService {
       return CompletableFuture.completedFuture(null);
     }
     try {
-      String queryText = firstStringArg(params.getArguments());
-      if (queryText == null || queryText.isBlank()) {
+      String text = stringArg(params.getArguments(), 0);
+      if (text == null || text.isBlank()) {
         return CompletableFuture.completedFuture("# Query\n(no query text provided)\n");
       }
+      // The optional second argument names the document, whose config resolves the query's
+      // templates: the plan is that of the expanded query, which the "# Query" section shows.
+      String documentUri = stringArg(params.getArguments(), 1);
+      TemplateExpansion expansion =
+          documentUri != null && QueryTemplates.containsDirective(text)
+              ? TemplatesConfigLoader.forDirectory(DocumentUris.dir(documentUri)).expand(text)
+              : TemplateExpansion.unchanged(text);
+      String queryText = expansion.text();
       // The algebra plan does not depend on the schema, only on prefix injection. Use the
       // schema-aware API (with its detected cim: prefix) when it is loaded, otherwise fall back
       // to the built-in prefixes so explain still works while the schema is loading.
@@ -134,7 +145,7 @@ final class SparqlWorkspaceService implements WorkspaceService {
               .getApi()
               .map(api -> api.explain(queryText))
               .orElseGet(() -> SparqlValidationApi.explainStatic(queryText));
-      return CompletableFuture.completedFuture(explanation.render());
+      return CompletableFuture.completedFuture(templateProblems(expansion) + explanation.render());
     } catch (Exception e) {
       LOG.error("explainQuery failed: {}", e.getMessage(), e);
       return CompletableFuture.completedFuture(
@@ -142,25 +153,39 @@ final class SparqlWorkspaceService implements WorkspaceService {
     }
   }
 
+  /** A "# Template problems" section listing the directives that could not be expanded. */
+  private static String templateProblems(TemplateExpansion expansion) {
+    if (expansion.problems().isEmpty()) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder("# Template problems\n");
+    expansion.problems().forEach(p -> sb.append("- ").append(p.message()).append('\n'));
+    return sb.append('\n').toString();
+  }
+
   /**
-   * Extracts the first command argument as a String. Over JSON-RPC, lsp4j delivers arguments as
-   * Gson {@link JsonElement}s; a direct in-process call may pass a plain {@link String}.
+   * Extracts the command argument at {@code index} as a String, or {@code null} when absent. Over
+   * JSON-RPC, lsp4j delivers arguments as Gson {@link JsonElement}s; a direct in-process call may
+   * pass a plain {@link String}.
    */
-  private static String firstStringArg(List<Object> args) {
-    if (args == null || args.isEmpty()) {
+  private static String stringArg(List<Object> args, int index) {
+    if (args == null || args.size() <= index) {
       return null;
     }
-    Object first = args.get(0);
-    if (first instanceof String s) {
+    Object arg = args.get(index);
+    if (arg instanceof String s) {
       return s;
     }
-    if (first instanceof JsonPrimitive p) {
+    if (arg instanceof JsonPrimitive p) {
       return p.getAsString();
     }
-    if (first instanceof JsonElement el && el.isJsonPrimitive()) {
+    if (arg instanceof JsonElement el && el.isJsonPrimitive()) {
       return el.getAsString();
     }
-    return first == null ? null : first.toString();
+    if (arg instanceof JsonElement el && el.isJsonNull()) {
+      return null;
+    }
+    return arg == null ? null : arg.toString();
   }
 
   @Override

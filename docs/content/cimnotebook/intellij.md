@@ -88,6 +88,12 @@ Use **Go to Symbol** (`Ctrl+Alt+Shift+N` on Windows/Linux, `Cmd+Option+O` on mac
 class or property name to navigate to any schema term. Matching is partial and case-insensitive —
 `aclineseg` matches `ACLineSegment`.
 
+### Query templates
+
+`.rq`/`.sparql` files can include shared template files with `{{include:<path>}}` and name graphs
+with `{{graph:<name>}}` placeholders. They are expanded before validation, and findings in a
+template are reported on the include directive. See [Query templates](/cimnotebook/query-templates).
+
 ## Settings
 
 Under **Settings / Preferences → Tools → CIMNotebook**. Schema configuration itself lives in
