@@ -129,6 +129,9 @@ public class RdfArchitectLiveDatasetTest {
   /** Whether the workspace holds no schema yet, as one created but not yet filled. */
   private volatile boolean empty;
 
+  /** Whether the connected session has no workspace at all yet, as before a first import. */
+  private volatile boolean absent;
+
   private final java.util.concurrent.atomic.AtomicInteger contentRequests =
       new java.util.concurrent.atomic.AtomicInteger();
 
@@ -194,7 +197,7 @@ public class RdfArchitectLiveDatasetTest {
     if (path.equals("/api/workspaces")) {
       // Without the connected session there is nothing to see — workspaces live in a session.
       body =
-          connected
+          connected && !absent
               ? "[{\"name\":\"" + WORKSPACE + "\",\"readOnly\":false,\"prefixes\":[]}]"
               : "[]";
     } else if (path.endsWith("/schemas")) {
@@ -841,6 +844,53 @@ public class RdfArchitectLiveDatasetTest {
             "and not come back: the new session cannot see the workspace",
             manager.getApi().isEmpty());
       }
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+  }
+
+  /**
+   * An editor that imported the schema into the connected session asks for it to be read again: a
+   * workspace that did not exist when it was last looked for is picked up at once, rather than
+   * after the failure window and only once some document asks for its schema.
+   */
+  @Test(timeout = 60_000)
+  public void aRefreshPicksUpAWorkspaceImportedAfterTheConnection() throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-refresh-cmd");
+    java.nio.file.Files.writeString(workspace.resolve("opencgmes.jsonc"), rdfArchitectConfig());
+    SchemaManager.failureTtl = Duration.ofSeconds(30);
+
+    SchemaManager manager = new SchemaManager();
+    try {
+      absent = true;
+      // Once for connecting, once when the load that finds no workspace has finished.
+      var loaded = new java.util.concurrent.CountDownLatch(2);
+      manager.addOnLoadedCallback(loaded::countDown);
+      manager.connectRdfArchitect(baseUrl(), SESSION);
+      manager.loadAsync(workspace);
+      assertTrue(loaded.await(10, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue("no workspace yet, so no schema", manager.getApi().isEmpty());
+
+      // The editor imports the schema, creating the workspace, and says so.
+      absent = false;
+      var service =
+          new SparqlWorkspaceService(
+              manager,
+              new SparqlTextDocumentService(manager, new NotebookDefaults()),
+              new NotebookCommandHandler(),
+              new NotebookDefaults());
+      service
+          .executeCommand(
+              new ExecuteCommandParams(SparqlWorkspaceService.CMD_REFRESH_RDFARCHITECT, List.of()))
+          .get();
+
+      boolean seen = false;
+      for (int i = 0; i < 200 && !seen; i++) {
+        seen = manager.getApi().isPresent();
+        Thread.sleep(20);
+      }
+      assertTrue("the imported workspace must be read without waiting out the failure", seen);
     } finally {
       manager.shutdown();
       deleteTree(workspace);

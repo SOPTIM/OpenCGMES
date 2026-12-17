@@ -57,7 +57,9 @@ The server provides, for `.rq` / `.sparql` (SPARQL) and `.ttl` / `.shacl` (SHACL
   from, the snapshot it is read from if any, and the ranges of the terms it names, each with the
   profiles declaring it and the RDFArchitect schema holding each profile, or `null` when the schema
   comes from anywhere else; backs the editors'
-  **Open in RDFArchitect** action and its profile chooser).
+  **Open in RDFArchitect** action and its profile chooser), and
+  `cimvocabcheck.refreshRdfArchitect` (no arguments; reads everything that comes from RDFArchitect
+  again at once — the editors send it after **Send Schema** imported into the connected session).
 
 ## Configuration discovery
 

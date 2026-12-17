@@ -940,6 +940,16 @@ final class SchemaManager {
     fireOnLoaded();
   }
 
+  /**
+   * Reads everything that comes from RDFArchitect again, in the background, as a reload does:
+   * failures recorded so far are forgotten, so a workspace that did not exist a moment ago — the
+   * one an editor has just imported — is looked for again at once.
+   */
+  void refreshRdfArchitect() {
+    LOG.info("Reading RDFArchitect again, as an editor asked");
+    reloadAsync();
+  }
+
   /** The connected instance's URL, or empty when no editor has connected one. */
   Optional<String> connectedRdfArchitect() {
     return Optional.ofNullable(rdfArchitect.get()).map(RdfArchitectConnection::url);

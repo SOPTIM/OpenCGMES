@@ -111,6 +111,16 @@ final class SparqlWorkspaceService implements WorkspaceService {
    */
   static final String CMD_RDFARCHITECT_TERMS = "cimvocabcheck.rdfArchitectTerms";
 
+  /**
+   * Command id for reading RDFArchitect again now. No arguments; returns {@code null}.
+   *
+   * <p>An editor sends it after importing a schema into the connected session. A workspace read
+   * before that import may not have existed yet; the failure that recorded is retried only after a
+   * while, and only when a document asks for its schema — so a user who just sent the schema would
+   * look at syntax-only validation for no reason they could see.
+   */
+  static final String CMD_REFRESH_RDFARCHITECT = "cimvocabcheck.refreshRdfArchitect";
+
   private final SchemaManager schemaManager;
   private final SparqlTextDocumentService documentService;
   private final NotebookCommandHandler notebookCommandHandler;
@@ -174,6 +184,10 @@ final class SparqlWorkspaceService implements WorkspaceService {
     }
     if (CMD_CONNECT_RDFARCHITECT.equals(params.getCommand())) {
       return connectRdfArchitect(params.getArguments());
+    }
+    if (CMD_REFRESH_RDFARCHITECT.equals(params.getCommand())) {
+      schemaManager.refreshRdfArchitect();
+      return CompletableFuture.completedFuture(null);
     }
     if (CMD_RDFARCHITECT_TERMS.equals(params.getCommand())) {
       return rdfArchitectTerms(params.getArguments());

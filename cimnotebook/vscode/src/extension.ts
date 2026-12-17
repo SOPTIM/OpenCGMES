@@ -714,6 +714,16 @@ async function sendSchemaToRdfArchitect(termIri?: string): Promise<void> {
                 ),
         );
         await extensionContext.workspaceState.update(HANDOFF_KEY, handoff.record);
+        if (!handoff.record.snapshot) {
+            // Into the connected session, which the language server may have found without this
+            // workspace a moment ago: have it look again now rather than after its retry delay.
+            await client
+                .sendRequest("workspace/executeCommand", {
+                    command: "cimvocabcheck.refreshRdfArchitect",
+                    arguments: [],
+                })
+                .catch((err: unknown) => out.appendLine(`Could not refresh the schema: ${err}`));
+        }
         showRdfArchitectPanel(base, handoff.url, true);
         if (handoff.notes.length > 0) {
             vscode.window

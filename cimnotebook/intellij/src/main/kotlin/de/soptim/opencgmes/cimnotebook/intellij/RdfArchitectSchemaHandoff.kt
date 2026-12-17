@@ -70,6 +70,7 @@ object RdfArchitectSchemaHandoff {
     private val LOG = Logger.getInstance(RdfArchitectSchemaHandoff::class.java)
     private const val SERVER_ID = "cimvocabcheck-lsp"
     private const val CMD_SCHEMA_INFO = "cimvocabcheck.schemaInfo"
+    private const val CMD_REFRESH = "cimvocabcheck.refreshRdfArchitect"
     private const val HANDOFF_KEY = "cimnotebook.rdfArchitect.handoff"
     private const val OPT_OUT_KEY = "cimnotebook.rdfArchitect.handoff.optOut"
     private const val NOTIFICATION_GROUP = "CIMNotebook"
@@ -184,6 +185,12 @@ object RdfArchitectSchemaHandoff {
                                     .toString(),
                         ),
                     )
+                    if (session != null) {
+                        // Into the connected session, which the language server may have found
+                        // without this workspace a moment ago: have it look again now rather than
+                        // after its retry delay.
+                        refreshLanguageServer(project)
+                    }
                     val url = workspaceLink(base, workspace, token, termIri)
                     invokeLater { RdfArchitectToolWindowFactory.openUrl(project, url) }
                     if (notes.isNotEmpty()) {
@@ -377,6 +384,21 @@ object RdfArchitectSchemaHandoff {
             digest.update(Files.readAllBytes(Path.of(file)))
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Asks the language server to read RDFArchitect again; see `cimvocabcheck.refreshRdfArchitect`. */
+    private fun refreshLanguageServer(project: Project) {
+        LanguageServerManager
+            .getInstance(project)
+            .getLanguageServer(SERVER_ID)
+            .thenCompose { item ->
+                item?.workspaceService?.executeCommand(ExecuteCommandParams(CMD_REFRESH, emptyList()))
+                    ?: java.util.concurrent.CompletableFuture
+                        .completedFuture(null)
+            }.exceptionally {
+                LOG.info("Could not have the language server read RDFArchitect again: ${it.message}")
+                null
+            }
     }
 
     /** Blocks (on the background task thread) for the server's schemaInfo result. */
