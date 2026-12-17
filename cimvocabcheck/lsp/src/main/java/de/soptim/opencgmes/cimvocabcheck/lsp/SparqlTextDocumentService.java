@@ -463,13 +463,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
           namedGraphScope.isEmpty()
               ? schema.api().validateSparql(query)
               : schema.api().validateSparql(query, namedGraphScope);
-      var effective = schema.effective(result.annotations());
-      var diagnostics =
-          doc.toDocument(
-              effective.stream()
-                  .filter(a -> doc.reports(a.code()))
-                  .map(a -> convertSparqlAnnotation(a, query))
-                  .toList());
+      var diagnostics = doc.diagnostics(schema.effective(result.annotations()));
       publishDiagnostics(uri, diagnostics);
       LOG.debug("Validated {}: {} annotation(s)", uri, diagnostics.size());
     } catch (Exception e) {
@@ -491,13 +485,8 @@ final class SparqlTextDocumentService implements TextDocumentService {
         diagnostics.add(syntaxOnlyNotice(text));
       }
       TemplatedDocument doc = TemplatedDocument.forValidation(uri, text);
-      String query = doc.text();
       diagnostics.addAll(
-          doc.toDocument(
-              SparqlValidationApi.checkSyntaxOnly(query).annotations().stream()
-                  .filter(a -> doc.reports(a.code()))
-                  .map(a -> convertSparqlAnnotation(a, query))
-                  .toList()));
+          doc.diagnostics(SparqlValidationApi.checkSyntaxOnly(doc.text()).annotations()));
       publishDiagnostics(uri, diagnostics);
     } catch (Exception e) {
       LOG.error("Error syntax-checking {}: {}", uri, e.getMessage(), e);
@@ -981,7 +970,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
     return sb.toString();
   }
 
-  private static Diagnostic buildDiagnostic(
+  static Diagnostic buildDiagnostic(
       SparqlValidationSeverity severity,
       String message,
       SparqlValidationCode code,

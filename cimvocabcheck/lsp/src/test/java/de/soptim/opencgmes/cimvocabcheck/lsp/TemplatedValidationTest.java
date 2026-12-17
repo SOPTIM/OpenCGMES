@@ -185,6 +185,45 @@ public class TemplatedValidationTest {
   }
 
   @Test
+  public void findingsWithoutAPositionAreNotBlamedOnTheFirstInclude() throws Exception {
+    Files.writeString(root.resolve("schema.rdf"), SCHEMA_RDF);
+    Files.writeString(
+        root.resolve("opencgmes.jsonc"),
+        """
+        {
+          "cimvocabcheck": {
+            "schemas": ["schema.rdf"],
+            "namedGraphs": { "http://example.org/graphs/OTHER": ["http://example.org/TestProfile/1"] },
+            "templates": { "graphs": { "example": "http://example.org/graphs/EQ" } }
+          }
+        }
+        """);
+    startServer();
+    write("templates/Any.sparql", "OPTIONAL { ?subject ?predicate ?value . }");
+    String text =
+        "{{include:templates/Namespaces.sparql}}\r\n"
+            + "\r\n"
+            + "# Read the model\r\n"
+            + "SELECT * WHERE {\r\n"
+            + "  GRAPH {{graph:example}} {\r\n"
+            + "    ?m a cim:TestClass .\r\n"
+            + "    {{include:templates/Any.sparql|?subject=?m}}\r\n"
+            + "  }\r\n"
+            + "}\r\n";
+    String uri = open("queries/q.sparql", text);
+
+    awaitTrue("the graph finding", () -> mentions(uri, "is used but no schema profiles"));
+    List<Diagnostic> diagnostics = lastDiagnostics(uri);
+    Diagnostic graph = withCode(diagnostics, "GRAPH_NOT_CONFIGURED");
+    assertEquals("{{graph:example}}", textAt(text.replace("\r\n", "\n"), graph.getRange()));
+    assertTrue(graph.getRelatedInformation() == null);
+    Diagnostic dynamic = withCode(diagnostics, "UNSUPPORTED_DYNAMIC_PROPERTY");
+    assertEquals("SELECT", textAt(text.replace("\r\n", "\n"), dynamic.getRange()));
+    assertTrue(
+        dynamic.getMessage().getLeft(), !dynamic.getMessage().getLeft().contains("in template"));
+  }
+
+  @Test
   public void hoverResolvesPrefixesDeclaredInAnIncludedTemplate() throws Exception {
     configure(true);
     String text = "{{include:templates/Namespaces.sparql}}\nSELECT * WHERE { ?m a cim:TestClass }";
@@ -302,6 +341,13 @@ public class TemplatedValidationTest {
         .reduce((first, second) -> second)
         .map(PublishDiagnosticsParams::getDiagnostics)
         .orElse(null);
+  }
+
+  private static Diagnostic withCode(List<Diagnostic> diagnostics, String code) {
+    return diagnostics.stream()
+        .filter(d -> code.equals(d.getCode().getLeft()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("no " + code + " in " + diagnostics));
   }
 
   private boolean mentions(String uri, String term) {

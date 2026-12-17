@@ -18,6 +18,9 @@
 
 package de.soptim.opencgmes.cimvocabcheck.lsp;
 
+import de.soptim.opencgmes.cimvocabcheck.core.DefaultPrefixes;
+import de.soptim.opencgmes.cimvocabcheck.core.SourceLocator;
+import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationAnnotation;
 import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationCode;
 import de.soptim.opencgmes.cimvocabcheck.core.template.LineIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.template.QueryTemplates;
@@ -30,6 +33,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import org.apache.jena.shared.PrefixMapping;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DiagnosticRelatedInformation;
 import org.eclipse.lsp4j.DiagnosticSeverity;
@@ -46,6 +50,11 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
  * <p>A finding in included text is reported on the {@code {{include:...}}} directive that pulled it
  * in, naming the template position in its message and as related information. A directive that
  * cannot be expanded becomes a {@value #TEMPLATE_ERROR} error on the directive.
+ *
+ * <p>Some findings come without a position. One that names a term (an unconfigured graph) is
+ * located in the expanded query, so it lands on the directive that wrote the term. One about the
+ * query as a whole (a variable predicate) is placed on the query form keyword: line 1 of a
+ * templated document is usually an include, which such a finding must not be blamed on.
  *
  * <p>When the project configures templates, a stand-alone SPARQL file that is not a complete query
  * — a template fragment — is validated on its own (see {@link QueryTemplates#expandTemplateFile});
@@ -109,8 +118,61 @@ final class TemplatedDocument {
   }
 
   /** Whether findings of {@code code} are reported for this document. */
-  boolean reports(SparqlValidationCode code) {
+  private boolean reports(SparqlValidationCode code) {
     return !expansion.fragment() || !CONTEXT_DEPENDENT.contains(code);
+  }
+
+  /**
+   * Converts the validator's findings on {@link #text()} into diagnostics on the document, plus one
+   * {@value #TEMPLATE_ERROR} per directive that could not be expanded.
+   */
+  List<Diagnostic> diagnostics(List<SparqlValidationAnnotation> annotations) {
+    List<SparqlValidationAnnotation> reported =
+        annotations.stream().filter(a -> reports(a.code())).toList();
+    if (!expansion.changed()) {
+      return reported.stream()
+          .map(a -> SparqlTextDocumentService.convertSparqlAnnotation(a, text()))
+          .toList();
+    }
+    PrefixMapping prefixes = PrefixMapping.Factory.create();
+    DefaultPrefixes.declaredPrefixes(text())
+        .forEach(
+            (name, ns) -> {
+              try {
+                prefixes.setNsPrefix(name, ns);
+              } catch (PrefixMapping.IllegalPrefixException ignored) {
+                // A malformed declaration is the parser's to report.
+              }
+            });
+    List<Diagnostic> converted = new ArrayList<>();
+    for (SparqlValidationAnnotation a : reported) {
+      SparqlValidationAnnotation located = a;
+      if (a.line() == null && a.term() != null) {
+        SourceLocator.Location loc = SourceLocator.locate(text(), a.term(), prefixes);
+        if (loc.line() != null) {
+          located = a.withPosition(loc.line(), loc.column());
+        }
+      }
+      converted.add(
+          located.line() == null && located.code() != SparqlValidationCode.SYNTAX_ERROR
+              ? atQueryForm(located)
+              : SparqlTextDocumentService.convertSparqlAnnotation(located, text()));
+    }
+    return toDocument(converted);
+  }
+
+  /** A diagnostic for a finding without a position, on the query form keyword of the query. */
+  private Diagnostic atQueryForm(SparqlValidationAnnotation a) {
+    String query = text();
+    int start = QueryTemplates.bodyStart(query);
+    int end = start;
+    while (end < query.length() && Character.isLetter(query.charAt(end))) {
+      end++;
+    }
+    int line = expandedLines.line(start);
+    int column = expandedLines.column(start);
+    return SparqlTextDocumentService.buildDiagnostic(
+        a.severity(), a.message(), a.code(), line, column, column + Math.max(1, end - start));
   }
 
   /**
@@ -118,10 +180,7 @@ final class TemplatedDocument {
    * #TEMPLATE_ERROR} per directive that could not be expanded. A finding on such a directive (its
    * placeholder IRI, say) is dropped in favour of the template error.
    */
-  List<Diagnostic> toDocument(List<Diagnostic> diagnostics) {
-    if (!expansion.changed()) {
-      return diagnostics;
-    }
+  private List<Diagnostic> toDocument(List<Diagnostic> diagnostics) {
     List<Diagnostic> mapped = new ArrayList<>();
     for (Diagnostic d : diagnostics) {
       Diagnostic m = map(d);

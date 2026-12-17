@@ -205,14 +205,23 @@ public final class QueryTemplates {
    * declarations — or {@code -1} when the text is a complete query or update.
    */
   static int fragmentBodyStart(String text) {
+    int i = bodyStart(text);
+    Matcher word = WORD.matcher(text).region(i, text.length());
+    if (word.lookingAt() && QUERY_FORMS.contains(word.group().toUpperCase(Locale.ROOT))) {
+      return -1;
+    }
+    return i;
+  }
+
+  /**
+   * Where the body of a query starts — the offset of its first token after leading comments and
+   * {@code PREFIX}/{@code BASE} declarations, usually the query form keyword.
+   */
+  public static int bodyStart(String text) {
     int i = skipTrivia(text, 0);
     Matcher prologue = PROLOGUE.matcher(text);
     while (i < text.length() && prologue.region(i, text.length()).lookingAt()) {
       i = skipTrivia(text, prologue.end());
-    }
-    Matcher word = WORD.matcher(text).region(i, text.length());
-    if (word.lookingAt() && QUERY_FORMS.contains(word.group().toUpperCase(Locale.ROOT))) {
-      return -1;
     }
     return i;
   }

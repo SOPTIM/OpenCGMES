@@ -69,6 +69,12 @@ OPTIONAL { ?subject cim:RotatingMachine.ratedS ?ratedS . }
 written into the query as `<iri>`; a value that already is a SPARQL term — `<iri>`, `?g` — is
 written as is, so a placeholder can also be mapped to a variable to query every graph.
 
+If the config also sets [`namedGraphs`](/cimvocabcheck/configuration#namedgraphs), key it by the
+graph IRIs the placeholders stand for: the validator sees the expanded query, so
+`{{graph:example}}` is checked as `<http://example.org/graphs/EQ>`. A graph missing from
+`namedGraphs` is reported as `GRAPH_NOT_CONFIGURED` on the placeholder, and every term inside it
+as unknown.
+
 Directives are recognised in SPARQL code only. Inside a comment (`# {{include:…}}`), a string or an
 IRI they are left alone.
 
@@ -123,6 +129,9 @@ The validator checks the expanded query and reports every finding where you wrot
   message names the template position, e.g.
   `[in template templates/RotatingMachine-Where.sparql:2:12]`, and the diagnostic's related
   information jumps there.
+- A finding about the query as a whole, such as `UNSUPPORTED_DYNAMIC_PROPERTY` for a variable
+  predicate, is shown on the query form keyword (`SELECT`, `CONSTRUCT`, …), not on the first
+  include.
 - A directive that cannot be expanded is a `TEMPLATE_ERROR`: a template file that does not exist,
   a graph placeholder without a mapping, an include cycle, a malformed parameter, or templates
   nested more than 32 levels deep.
