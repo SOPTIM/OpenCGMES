@@ -185,19 +185,28 @@ class RdfArchitectToolWindowFactory :
          * RDFArchitect's deep link for a term. Every kind of term uses the `class` parameter: a
          * class opens itself, an attribute, association or enum entry opens the class declaring it.
          *
-         * [dataset] and [graph] narrow the lookup — a term is routinely declared in several
-         * profiles, and without them RDFArchitect opens whichever graph it finds it in first.
+         * [workspace] and [schema] narrow the lookup — a term is routinely declared in several
+         * profiles, and without them RDFArchitect opens whichever schema it finds it in first. With
+         * a [snapshot], the link is a snapshot link (`/?snapshot=`), which RDFArchitect 2.0 loads
+         * into the session before opening the same parameters: the language server read the
+         * snapshot in a session of its own, and the tool window's may never have loaded it.
          */
         fun termDeepLink(
             base: String,
             iri: String,
-            dataset: String? = null,
-            graph: String? = null,
+            workspace: String? = null,
+            schema: String? = null,
+            snapshot: String? = null,
         ): String {
             val url = StringBuilder(base.trimEnd('/'))
-            url.append("/mainpage?class=").append(encode(iri))
-            dataset?.takeIf { it.isNotBlank() }?.let { url.append("&dataset=").append(encode(it)) }
-            graph?.takeIf { it.isNotBlank() }?.let { url.append("&graph=").append(encode(it)) }
+            if (snapshot.isNullOrBlank()) {
+                url.append("/mainpage?")
+            } else {
+                url.append("/?snapshot=").append(encode(snapshot)).append('&')
+            }
+            workspace?.takeIf { it.isNotBlank() }?.let { url.append("workspace=").append(encode(it)).append('&') }
+            schema?.takeIf { it.isNotBlank() }?.let { url.append("schema=").append(encode(it)).append('&') }
+            url.append("class=").append(encode(iri))
             return url.toString()
         }
 
@@ -311,7 +320,7 @@ class RdfArchitectPanel(
         val created = JBCefBrowser.createBuilder().setUrl(url).build()
         Disposer.register(toolWindow.disposable, created)
         // The tool window is our own browser, so its RDFArchitect session can be read directly and
-        // handed to the language server — that is what makes live datasets readable.
+        // handed to the language server — that is what makes live workspaces readable.
         // baseOf() reads the configured instance, so the bridge follows a changed setting: the
         // browser is reused across a URL change and would otherwise keep reporting the old one.
         RdfArchitectSessionBridge.attach(project, created) { RdfArchitectToolWindowFactory.baseOf(url) }

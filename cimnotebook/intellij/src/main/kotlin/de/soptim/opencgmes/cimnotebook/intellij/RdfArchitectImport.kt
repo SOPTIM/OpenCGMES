@@ -20,7 +20,7 @@ package de.soptim.opencgmes.cimnotebook.intellij
 import com.google.gson.Gson
 
 /**
- * Reading RDFArchitect's import job status (`GET .../graphs/content/imports/<jobId>`): parsing it,
+ * Reading RDFArchitect's import job status (`GET /api/workspaces/<ws>/imports/<jobId>`): parsing it,
  * and turning it into a progress line and into notes worth showing the user.
  */
 object RdfArchitectImport {
@@ -41,13 +41,27 @@ object RdfArchitectImport {
 
     data class FileStatus(
         val fileName: String?,
-        /** PENDING, RUNNING, IMPORTED, FAILED or SKIPPED. */
+        /** PENDING, RUNNING, IMPORTED, SCANNED, FAILED or SKIPPED. */
         val state: String?,
+    )
+
+    /** One resource a file could not carry over as it had it, and why where RDFArchitect says so. */
+    data class UncarriedItem(
+        val resource: String?,
+        val reason: String?,
     )
 
     data class Warning(
         val fileName: String?,
-        val undisplayableProperties: List<String>?,
+        val schemaName: String?,
+        val items: List<UncarriedItem>?,
+    )
+
+    /** What a finished import of schema files wrote. */
+    data class Outcome(
+        val schemaNames: List<String>?,
+        val failedFileNames: List<String>?,
+        val warnings: List<Warning>?,
     )
 
     /** The parts of the job status the plugin reads; Gson leaves absent fields null. */
@@ -55,8 +69,7 @@ object RdfArchitectImport {
         /** RUNNING, SCANNING_PREFIXES, AWAITING_PREFIX_RESOLUTION, COMPLETED, CANCELLED or FAILED. */
         val state: String?,
         val files: List<FileStatus>?,
-        val failedImports: List<String>?,
-        val warnings: List<Warning>?,
+        val outcome: Outcome?,
         val prefixComparison: List<PrefixComparison>?,
         val errorMessage: String?,
     ) {
@@ -106,10 +119,22 @@ object RdfArchitectImport {
             "${comparison.prefix} stays bound to <$holder>; imported without a prefix: $others"
         }
 
-    /** The properties a finished import stored but RDFArchitect will not display, one line per file. */
-    fun undisplayableProperties(status: JobStatus): List<String> =
-        status.warnings
+    /** The files a finished import could not parse. */
+    fun failedFiles(status: JobStatus): List<String> = status.outcome?.failedFileNames.orEmpty()
+
+    /**
+     * What a finished import stored but could not carry over as the file had it, one line per file:
+     * each resource, and why where RDFArchitect says so.
+     */
+    fun uncarriedItems(status: JobStatus): List<String> =
+        status.outcome
+            ?.warnings
             .orEmpty()
-            .filter { !it.undisplayableProperties.isNullOrEmpty() }
-            .map { "${it.fileName}: ${it.undisplayableProperties!!.joinToString(", ")}" }
+            .filter { !it.items.isNullOrEmpty() }
+            .map { warning ->
+                "${warning.fileName}: " +
+                    warning.items!!.joinToString(", ") { item ->
+                        if (item.reason.isNullOrBlank()) "${item.resource}" else "${item.resource} (${item.reason})"
+                    }
+            }
 }

@@ -24,8 +24,8 @@ import com.intellij.openapi.startup.ProjectActivity
 /**
  * Reconnects the RDFArchitect session this project last used, when the project opens.
  *
- * A backend session outlives the browser that created it, so a workspace validating against a
- * dataset by name can keep doing so without the tool window being opened first — which is otherwise
+ * A backend session outlives the browser that created it, so a project validating against a
+ * workspace by name can keep doing so without the tool window being opened first — which is otherwise
  * the only thing that would reconnect it, and an invisible requirement at that: nothing about
  * "no schema loaded" points at a tool window nobody opened.
  */

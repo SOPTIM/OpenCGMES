@@ -49,16 +49,20 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Hands the workspace's configured schema to RDFArchitect and keeps track of what was handed over.
  *
  * Where the import lands depends on whether the tool window's session is connected. With one, it
- * goes into that session and stays editable, so later edits are read live. Without one, the import
- * runs in a fresh session of its own and reaches the browser through a read-only snapshot — the
- * only bridge between two sessions. Either way the dataset is built from scratch, so re-sending an
- * updated schema needs no cleanup.
+ * goes into that session and stays editable, so later edits are read live — and a workspace of
+ * that name already there is left alone: RDFArchitect would add the files next to its schemas rather
+ * than replace them, and what was edited there is what validation reads. Without a connected
+ * session, the import runs in a fresh session of its own and reaches the browser through a
+ * read-only snapshot — the only bridge between two sessions.
  *
  * What was sent is remembered per project ([Handoff]) so the tool window can offer an import when
  * nothing is over there yet, and an update once the schema files have changed.
@@ -78,10 +82,20 @@ object RdfArchitectSchemaHandoff {
     private val IMPORT_POLL_INTERVAL: Duration = Duration.ofMillis(300)
     private val IMPORT_TIMEOUT: Duration = Duration.ofMinutes(10)
 
+    /**
+     * How long one request may take. The upload carries every schema file, so it gets the time a
+     * slow link needs for megabytes; everything else is a small answer.
+     */
+    private val UPLOAD_TIMEOUT: Duration = Duration.ofMinutes(5)
+    private val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(30)
+
+    /** How often a request in flight looks whether the user cancelled it. */
+    private const val CANCEL_CHECK_MS = 200L
+
     /** What was last sent, to which instance. */
     data class Handoff(
         val url: String,
-        val dataset: String,
+        val workspace: String,
         /** The snapshot bridging into the view's session, or null when it went to that session. */
         val snapshot: String?,
         val fingerprint: String,
@@ -124,41 +138,45 @@ object RdfArchitectSchemaHandoff {
                         }
                         return
                     }
-                    // With a connected view the import goes into *its* session, so the dataset is
+                    // With a connected view the import goes into *its* session, so the workspace is
                     // the one on screen — editable, and read live by the language server. Without
                     // one, a snapshot is still the only bridge into whatever session the view gets.
                     val session =
                         RdfArchitectSessionBridge
                             .connection(project)
                             ?.takeIf { it.url == base.trimEnd('/') }
-                    val dataset = datasetNameFor(info.configFile)
+                    val workspace = workspaceNameFor(info.configFile)
                     var token: String? = null
                     var notes: List<String>
-                    RdfArchitectClient(base, session?.id).use { client ->
+                    RdfArchitectClient(base, session?.id, indicator).use { client ->
+                        if (session != null && workspace in client.listWorkspaces()) {
+                            invokeLater { explainExisting(project, base, workspace, termIri) }
+                            return
+                        }
                         indicator.text = "Uploading ${info.schemaFiles.size} schema file(s)…"
-                        importing = dataset
+                        importing = workspace
                         notes =
-                            client.importGraphs(dataset, info.schemaFiles.map(Path::of), indicator) { status ->
+                            client.importSchemas(workspace, info.schemaFiles.map(Path::of)) { status ->
                                 val progress = RdfArchitectImport.progress(status)
                                 indicator.text = "Importing schema into RDFArchitect"
                                 indicator.text2 = progress.message
                                 indicator.isIndeterminate = progress.fraction == null
                                 progress.fraction?.let { indicator.fraction = it }
                             }
-                        notes.forEach { LOG.warn("RDFArchitect import into \"$dataset\": $it") }
+                        notes.forEach { LOG.warn("RDFArchitect import into \"$workspace\": $it") }
                         indicator.text2 = ""
                         if (session == null) {
                             indicator.isIndeterminate = true
-                            client.disableEditing(dataset)
+                            client.disableEditing(workspace)
                             indicator.text = "Creating snapshot…"
-                            token = client.createSnapshot(dataset)
+                            token = client.createSnapshot(workspace)
                         }
                     }
                     remember(
                         project,
                         Handoff(
                             url = base,
-                            dataset = dataset,
+                            workspace = workspace,
                             snapshot = token,
                             fingerprint = fingerprint(info.schemaFiles),
                             sentAt =
@@ -167,7 +185,7 @@ object RdfArchitectSchemaHandoff {
                                     .toString(),
                         ),
                     )
-                    val url = datasetLink(base, dataset, token, termIri)
+                    val url = workspaceLink(base, workspace, token, termIri)
                     invokeLater { RdfArchitectToolWindowFactory.openUrl(project, url) }
                     if (notes.isNotEmpty()) {
                         notify(
@@ -180,11 +198,11 @@ object RdfArchitectSchemaHandoff {
                 }
 
                 override fun onCancel() {
-                    val dataset = importing ?: return
+                    val workspace = importing ?: return
                     notify(
                         project,
                         "Sending the schema was cancelled; the files imported so far stay in " +
-                            "RDFArchitect workspace \"${StringUtil.escapeXmlEntities(dataset)}\".",
+                            "RDFArchitect workspace \"${StringUtil.escapeXmlEntities(workspace)}\".",
                         NotificationType.INFORMATION,
                     )
                 }
@@ -203,15 +221,42 @@ object RdfArchitectSchemaHandoff {
     }
 
     /**
+     * Explains why a send into the connected session imported nothing, and offers to show the
+     * workspace that is already there. Must be called on the EDT.
+     */
+    private fun explainExisting(
+        project: Project,
+        base: String,
+        workspace: String,
+        termIri: String?,
+    ) {
+        val choice =
+            Messages.showOkCancelDialog(
+                project,
+                "RDFArchitect already has workspace \"$workspace\" in this session, so it is not " +
+                    "overwritten: edits made there are what validation reads. To start over from " +
+                    "the schema files, delete the workspace in RDFArchitect and send the schema again.",
+                "CIMNotebook",
+                "Show in RDFArchitect",
+                "Close",
+                Messages.getInformationIcon(),
+            )
+        if (choice == Messages.OK) {
+            RdfArchitectToolWindowFactory.openUrl(project, workspaceLink(base, workspace, null, termIri))
+        }
+    }
+
+    /**
      * Offers to send the schema when the tool window opens, so the feature does not depend on the
      * user finding the action.
      *
-     * The plugin's REST calls and the tool window's browser are *different* backend sessions, so
-     * RDFArchitect cannot be asked whether the embedded app sees the schema. What can be checked is
-     * what this project sent: the snapshot bridging the two still resolves as long as the backend
-     * has it — an instance that restarted loses in-memory snapshots, which reads exactly like never
-     * having imported. The schema files are fingerprinted as well, so a schema edited after the
-     * last send offers an update instead of silently serving a stale model.
+     * With a connected session, the tool window's session is the one that matters: a workspace of
+     * that name already there is the user's working copy — edited there, and read live by
+     * validation — so nothing is offered at all. Otherwise what can be checked is what this project
+     * sent: the snapshot bridging into the tool window still resolves as long as the backend has it
+     * — an instance that restarted loses in-memory snapshots, which reads exactly like never having
+     * imported. The schema files are fingerprinted as well, so a schema edited after the last send
+     * offers an update instead of silently serving a stale model.
      */
     fun offerIfNeeded(
         project: Project,
@@ -225,8 +270,21 @@ object RdfArchitectSchemaHandoff {
             object : Task.Backgroundable(project, "Checking RDFArchitect schema", false) {
                 override fun run(indicator: ProgressIndicator) {
                     val info = requestSchemaInfo(project, null) ?: return
-                    val previous = remembered(project)
-                    val live = previous?.takeIf { it.url == base && stillThere(project, base, it) }
+                    val session =
+                        RdfArchitectSessionBridge
+                            .connection(project)
+                            ?.takeIf { it.url == base.trimEnd('/') }
+                    if (session != null) {
+                        val held =
+                            RdfArchitectClient(base, session.id, indicator).use { client ->
+                                workspaceNameFor(info.configFile) in client.listWorkspaces()
+                            }
+                        if (held) {
+                            return
+                        }
+                    }
+                    val previous = remembered(project).takeIf { session == null }
+                    val live = previous?.takeIf { it.url == base && snapshotLoads(base, it) }
                     if (live?.fingerprint == fingerprint(info.schemaFiles)) {
                         return
                     }
@@ -286,42 +344,31 @@ object RdfArchitectSchemaHandoff {
             }
 
     /**
-     * Whether what was sent is still over there, which differs by how it was sent: a snapshot has to
-     * still load (loading it into this throwaway session is the probe), while a dataset sent into
-     * the connected view has to still be in that view's session.
+     * Whether the snapshot a send bridged through still loads — loading it into a throwaway session
+     * is the probe. A send into the connected session made no snapshot; that is checked by name.
      */
-    private fun stillThere(
-        project: Project,
+    private fun snapshotLoads(
         base: String,
         handoff: Handoff,
-    ): Boolean =
-        runCatching {
-            val session =
-                RdfArchitectSessionBridge
-                    .connection(project)
-                    ?.takeIf { it.url == base.trimEnd('/') }
-            val builder = HttpRequest.newBuilder().timeout(PROBE_TIMEOUT).GET()
-            if (handoff.snapshot != null) {
-                builder.uri(
-                    URI.create(
-                        base.trimEnd('/') + "/api/snapshots/" +
-                            URLEncoder.encode(handoff.snapshot, StandardCharsets.UTF_8),
-                    ),
-                )
-            } else {
-                if (session == null) {
-                    return@runCatching false
-                }
-                builder.uri(URI.create(base.trimEnd('/') + "/api/datasets"))
-                builder.header("Cookie", "RDFA_SESSION_ID=" + session.id)
-            }
+    ): Boolean {
+        val snapshot = handoff.snapshot ?: return false
+        return runCatching {
+            val request =
+                HttpRequest
+                    .newBuilder(
+                        URI.create(
+                            base.trimEnd('/') + "/api/snapshots/" +
+                                URLEncoder.encode(snapshot, StandardCharsets.UTF_8),
+                        ),
+                    ).timeout(PROBE_TIMEOUT)
+                    .GET()
+                    .build()
             // The IDE's trust store, like every other call to the instance: with the plain client a
             // certificate from a private CA fails the handshake here, the probe answers "not
             // there", and the import is offered again on every single open.
-            val response = RdfArchitectSessionBridge.probe(builder.build())
-            response.statusCode() < 400 &&
-                (handoff.snapshot != null || response.body().contains("\"" + handoff.dataset + "\""))
+            RdfArchitectSessionBridge.probe(request).statusCode() < 400
         }.getOrDefault(false)
+    }
 
     /** Identifies a set of schema files by their paths and contents, to detect edits since a send. */
     private fun fingerprint(files: List<String>): String {
@@ -391,14 +438,14 @@ object RdfArchitectSchemaHandoff {
     }
 
     /**
-     * Dataset name for the imported schema: the config file's directory name, sanitised.
+     * Workspace name for the imported schema: the config file's directory name, sanitised.
      *
      * A relative path has no directory to name it after — the parent of `./opencgmes.jsonc` is
      * `"."` — and a workspace called "." is not a name anybody asked for. The VS Code extension
      * resolves the same case to the same fallback; the two must not disagree about what a
      * workspace is called.
      */
-    internal fun datasetNameFor(configFile: String): String {
+    internal fun workspaceNameFor(configFile: String): String {
         val dir =
             Path
                 .of(configFile)
@@ -411,34 +458,40 @@ object RdfArchitectSchemaHandoff {
     }
 
     /**
-     * The link that opens what was just imported: the dataset itself when it went into the view's
-     * own session, or the snapshot that bridges into it otherwise — RDFArchitect loads a snapshot
-     * under `SNAPSHOT_<dataset>_<token>`. A [termIri] is forwarded so the app lands on that term.
+     * The link that opens what was just imported: the workspace itself when it went into the view's
+     * own session, or the snapshot that bridges into it otherwise — RDFArchitect loads a snapshot as
+     * `SNAPSHOT_<workspace>_<token>` and then opens the parameters the link carries. A [termIri] is
+     * forwarded so the app lands on that term.
      */
-    internal fun datasetLink(
+    internal fun workspaceLink(
         base: String,
-        dataset: String,
+        workspace: String,
         token: String?,
         termIri: String?,
     ): String {
         val term = termIri?.let { "&class=" + URLEncoder.encode(it, StandardCharsets.UTF_8) } ?: ""
         if (token == null) {
-            return base.trimEnd('/') + "/?dataset=" +
-                URLEncoder.encode(dataset, StandardCharsets.UTF_8) + term
+            return base.trimEnd('/') + "/mainpage?workspace=" +
+                URLEncoder.encode(workspace, StandardCharsets.UTF_8) + term
         }
         val encodedToken = URLEncoder.encode(token, StandardCharsets.UTF_8)
-        val encodedDataset = URLEncoder.encode("SNAPSHOT_${dataset}_$token", StandardCharsets.UTF_8)
-        return base.trimEnd('/') + "/?snapshot=$encodedToken&dataset=$encodedDataset$term"
+        val encodedWorkspace = URLEncoder.encode("SNAPSHOT_${workspace}_$token", StandardCharsets.UTF_8)
+        return base.trimEnd('/') + "/?snapshot=$encodedToken&workspace=$encodedWorkspace$term"
     }
 
     /**
-     * Minimal client for the RDFArchitect REST API. RDFArchitect scopes datasets to the backend
-     * session (`RDFA_SESSION_ID` cookie), so a cookie manager keeps the import, read-only, and
-     * snapshot calls in one session.
+     * Minimal client for the public REST API of RDFArchitect 2.0. RDFArchitect scopes workspaces to
+     * the backend session (`RDFA_SESSION_ID` cookie), so a cookie manager keeps the import,
+     * read-only, and snapshot calls in one session.
+     *
+     * Every request runs under a timeout, and waits for its answer in short steps that look at
+     * [indicator]: a blocking read cannot be interrupted, so cancelling would otherwise wait for an
+     * instance that stalled mid-answer for as long as it stalls.
      */
     private class RdfArchitectClient(
         base: String,
         private val sessionId: String? = null,
+        private val indicator: ProgressIndicator? = null,
     ) : Closeable {
         private val api = base.trimEnd('/') + "/api"
         private val http =
@@ -452,31 +505,44 @@ object RdfArchitectSchemaHandoff {
         /** Releases the client's selector thread and executor rather than waiting for a collection. */
         override fun close() = http.close()
 
+        /** The workspaces of the session. */
+        fun listWorkspaces(): List<String> =
+            JsonParser
+                .parseString(send(HttpRequest.newBuilder(URI.create("$api/workspaces")).GET().build()).body())
+                .asJsonArray
+                .mapNotNull { entry ->
+                    entry
+                        .takeIf { it.isJsonObject }
+                        ?.asJsonObject
+                        ?.get("name")
+                        ?.asString
+                }
+
         /**
-         * Imports the files as graphs of the dataset (replacing graphs of the same name) and waits
-         * for the import to finish. RDFArchitect imports as a background job of the session:
-         * started with a POST, followed by polling its status, which is handed to [onProgress] as
-         * it changes. Cancelling [indicator] cancels the job, which keeps the graphs imported so far.
+         * Imports the files as schemas of the workspace and waits for the import to finish.
+         * RDFArchitect imports as a background job of the session: started with a POST, followed by
+         * polling its status, which is handed to [onProgress] as it changes. Cancelling the
+         * indicator cancels the job, which keeps the schemas imported so far.
          *
-         * @return notes worth showing the user: prefix conflicts decided here, and properties that
-         *     were stored but which RDFArchitect will not display
+         * @return notes worth showing the user: prefix conflicts decided here, and what was stored
+         *     but could not be carried over as the file had it
          */
-        fun importGraphs(
-            dataset: String,
+        fun importSchemas(
+            workspace: String,
             files: List<Path>,
-            indicator: ProgressIndicator,
             onProgress: (RdfArchitectImport.JobStatus) -> Unit = {},
         ): List<String> {
             val boundary = "----cimnotebook" + UUID.randomUUID().toString().replace("-", "")
-            val imports = "$api/datasets/${encode(dataset)}/graphs/content/imports"
+            val ws = "$api/workspaces/${encode(workspace)}"
             val started =
                 send(
                     HttpRequest
                         .newBuilder()
-                        .uri(URI.create(imports))
+                        .uri(URI.create("$ws/schemas/content/imports"))
                         .header("Content-Type", "multipart/form-data; boundary=$boundary")
                         .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody(boundary, files)))
                         .build(),
+                    UPLOAD_TIMEOUT,
                 )
             val jobId =
                 JsonParser
@@ -484,7 +550,7 @@ object RdfArchitectSchemaHandoff {
                     .asJsonObject
                     .get("jobId")
                     .asString
-            val job = URI.create("$imports/${encode(jobId)}")
+            val job = URI.create("$ws/imports/${encode(jobId)}")
             val deadline = System.nanoTime() + IMPORT_TIMEOUT.toNanos()
             val notes = mutableListOf<String>()
             var prefixesResolved = false
@@ -497,13 +563,13 @@ object RdfArchitectSchemaHandoff {
                     onProgress(status)
                     when (status.state) {
                         "COMPLETED" -> {
-                            val failed = status.failedImports.orEmpty()
+                            val failed = RdfArchitectImport.failedFiles(status)
                             if (failed.isNotEmpty()) {
                                 throw IOException("RDFArchitect could not parse: ${failed.joinToString(", ")}")
                             }
                             RdfArchitectImport
-                                .undisplayableProperties(status)
-                                .mapTo(notes) { "stored, but not displayed by RDFArchitect: $it" }
+                                .uncarriedItems(status)
+                                .mapTo(notes) { "stored, but not carried over as the file has it: $it" }
                             return notes
                         }
 
@@ -535,51 +601,61 @@ object RdfArchitectSchemaHandoff {
                     if (System.nanoTime() > deadline) {
                         throw IOException("RDFArchitect import did not finish in time")
                     }
-                    indicator.checkCanceled()
+                    indicator?.checkCanceled()
                     Thread.sleep(IMPORT_POLL_INTERVAL.toMillis())
                 }
             } finally {
-                // Given up on (cancelled, timed out, unreachable): stop the job rather than leave
-                // it importing into a workspace nobody waits for.
+                // Given up on (cancelled, timed out, unreachable): stop the job rather than leave it
+                // importing into a workspace nobody waits for. Not under the indicator, which may be
+                // what got us here, but bounded by the request timeout all the same.
                 if (!settled) {
-                    runCatching { send(HttpRequest.newBuilder(job).DELETE().build()) }
+                    runCatching { send(HttpRequest.newBuilder(job).DELETE().build(), cancellable = false) }
                 }
             }
         }
 
-        /** Marks the dataset read-only (DELETE on the readonly resource disables editing). */
-        fun disableEditing(dataset: String) {
+        /** Marks the workspace read-only (DELETE on the readonly resource disables editing). */
+        fun disableEditing(workspace: String) {
             send(
                 HttpRequest
                     .newBuilder()
-                    .uri(URI.create("$api/datasets/${encode(dataset)}/readonly"))
+                    .uri(URI.create("$api/workspaces/${encode(workspace)}/readonly"))
                     .DELETE()
                     .build(),
             )
         }
 
-        fun createSnapshot(dataset: String): String =
+        fun createSnapshot(workspace: String): String =
             send(
                 HttpRequest
                     .newBuilder()
                     .uri(URI.create("$api/snapshots"))
                     .header("Content-Type", "text/plain")
-                    .POST(HttpRequest.BodyPublishers.ofString(dataset))
+                    .POST(HttpRequest.BodyPublishers.ofString(workspace))
                     .build(),
             ).body().trim()
 
-        private fun send(request: HttpRequest): HttpResponse<String> {
-            val withSession =
-                if (sessionId == null) {
-                    request
-                } else {
-                    // Work in the view's session, so the import lands where the user can see it.
-                    HttpRequest
-                        .newBuilder(request, { _, _ -> true })
-                        .header("Cookie", "RDFA_SESSION_ID=" + sessionId)
-                        .build()
+        /**
+         * Sends one request in the client's session, under [timeout], and while [cancellable]
+         * gives up on it as soon as the indicator is cancelled.
+         */
+        private fun send(
+            request: HttpRequest,
+            timeout: Duration = REQUEST_TIMEOUT,
+            cancellable: Boolean = true,
+        ): HttpResponse<String> {
+            val builder = HttpRequest.newBuilder(request) { _, _ -> true }.timeout(timeout)
+            if (sessionId != null) {
+                // Work in the view's session, so the import lands where the user can see it.
+                builder.header("Cookie", "RDFA_SESSION_ID=" + sessionId)
+            }
+            val pending = http.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString())
+            val response =
+                try {
+                    awaitAnswer(pending, cancellable)
+                } catch (e: ExecutionException) {
+                    throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: e.message, e.cause)
                 }
-            val response = http.send(withSession, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() >= 400) {
                 throw IOException(
                     "${request.method()} ${request.uri().path} → HTTP ${response.statusCode()}" +
@@ -587,6 +663,23 @@ object RdfArchitectSchemaHandoff {
                 )
             }
             return response
+        }
+
+        /** Waits for [pending] in short steps, cancelling it when the indicator is. */
+        private fun awaitAnswer(
+            pending: CompletableFuture<HttpResponse<String>>,
+            cancellable: Boolean,
+        ): HttpResponse<String> {
+            while (true) {
+                try {
+                    return pending.get(CANCEL_CHECK_MS, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    if (cancellable && indicator?.isCanceled == true) {
+                        pending.cancel(true)
+                        indicator.checkCanceled()
+                    }
+                }
+            }
         }
 
         private fun multipartBody(

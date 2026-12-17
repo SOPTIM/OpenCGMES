@@ -31,7 +31,6 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import org.eclipse.lsp4j.ExecuteCommandParams
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.swing.JList
 
@@ -40,10 +39,12 @@ import javax.swing.JList
  * (`cimvocabcheck.rdfArchitectTerms`).
  *
  * Backs "Open in RDFArchitect": the action needs to know which profiles declare the term under the
- * caret, so it can ask which one to open rather than letting RDFArchitect pick whichever graph it
+ * caret, so it can ask which one to open rather than letting RDFArchitect pick whichever schema it
  * finds the term in first.
  *
- * The answer is cached per document revision, so repeated use of the action costs one round trip.
+ * Asked afresh for every use: the answer depends on the document, but also on the configuration,
+ * the connected session and the schema loaded through it, none of which a cache keyed by the
+ * document would notice changing. One round trip per click is not worth getting that wrong.
  */
 @Service(Service.Level.PROJECT)
 class RdfArchitectTermLinks(
@@ -58,10 +59,10 @@ class RdfArchitectTermLinks(
         val profiles: List<Profile>,
     )
 
-    /** One profile a term is declared in, and the RDFArchitect graph holding that profile. */
+    /** One profile a term is declared in, and the RDFArchitect schema holding that profile. */
     data class Profile(
         val label: String,
-        val graph: String,
+        val schema: String,
     ) {
         override fun toString(): String = label
     }
@@ -71,41 +72,37 @@ class RdfArchitectTermLinks(
      *
      * @param baseUrl null when the config names a workspace without saying which instance holds it —
      *   the tool window's configured URL answers that
-     * @param dataset the dataset to open terms in, or null when the schema is a snapshot link —
-     *   which every session that loads it names differently
+     * @param workspace the workspace to open terms in, or null when the schema is read from a
+     *   snapshot link, which names none
+     * @param snapshot the snapshot the schema is read from, to load before opening a term, or null
+     *   for a live workspace
      */
     data class Terms(
         val baseUrl: String?,
-        val dataset: String?,
+        val workspace: String?,
+        val snapshot: String?,
         val terms: List<Term>,
     )
 
     /** A term to open, resolved from a caret offset. */
     data class Target(
         val baseUrl: String,
-        val dataset: String?,
+        val workspace: String?,
+        val snapshot: String?,
         val iri: String,
         val profiles: List<Profile>,
     )
 
-    private data class Entry(
-        val stamp: Long,
-        val terms: Terms?,
-    )
-
-    private val cache = ConcurrentHashMap<String, Entry>()
-
     /**
-     * The term at a line/column of the revision [stamp]. The position is read on the EDT and looked
-     * up off it, because the lookup can wait on the language server.
+     * The term at a line/column of [file]. The position is read on the EDT and looked up off it,
+     * because the lookup can wait on the language server.
      */
     fun termAt(
         file: VirtualFile,
-        stamp: Long,
         line: Int,
         column: Int,
     ): Target? {
-        val found = termsFor(file, stamp) ?: return null
+        val found = fetch(LSPIJUtils.toUriAsString(file)) ?: return null
         val term =
             found.terms.firstOrNull {
                 it.line == line && column >= it.startCharacter && column < it.endCharacter
@@ -113,34 +110,7 @@ class RdfArchitectTermLinks(
         // The server names the instance only when the config does, or when a session is connected;
         // otherwise the tool window's own URL is the answer.
         val baseUrl = found.baseUrl ?: RdfArchitectToolWindowFactory.configuredUrl() ?: return null
-        return Target(baseUrl, found.dataset, term.iri, term.profiles)
-    }
-
-    private fun termsFor(
-        file: VirtualFile,
-        stamp: Long,
-    ): Terms? {
-        val uri = LSPIJUtils.toUriAsString(file)
-        cache[uri]?.let { if (it.stamp == stamp) return it.terms }
-        return store(uri, stamp)
-    }
-
-    private fun store(
-        uri: String,
-        stamp: Long,
-    ): Terms? {
-        val fetched = fetch(uri)
-        if (!worthCaching(fetched)) {
-            // Keyed by the document's revision, so a provisional answer would stand until the file
-            // is edited — long after the reason for it is gone.
-            cache.remove(uri)
-            return fetched
-        }
-        if (cache.size > MAX_CACHED_DOCUMENTS) {
-            cache.clear()
-        }
-        cache[uri] = Entry(stamp, fetched)
-        return fetched
+        return Target(baseUrl, found.workspace, found.snapshot, term.iri, term.profiles)
     }
 
     private fun fetch(uri: String): Terms? =
@@ -161,7 +131,7 @@ class RdfArchitectTermLinks(
      * Reads the command result, tolerating the Gson and in-process shapes.
      *
      * An answer without a `baseUrl` is still an answer: the server says which instance holds the
-     * dataset only when the config does, or when a window is connected.
+     * workspace only when the config does, or when a window is connected.
      */
     private fun parse(result: Any?): Terms? {
         val holder = objectOf(result) ?: return null
@@ -170,7 +140,8 @@ class RdfArchitectTermLinks(
         }
         return Terms(
             stringOf(holder, "baseUrl"),
-            stringOf(holder, "dataset"),
+            stringOf(holder, "workspace"),
+            stringOf(holder, "snapshot"),
             jsonArray(holder, "terms").mapNotNull(::parseTerm),
         )
     }
@@ -187,8 +158,8 @@ class RdfArchitectTermLinks(
     private fun parseProfile(raw: Any?): Profile? {
         val element = objectOf(raw) ?: return null
         val label = stringOf(element, "label") ?: return null
-        val graph = stringOf(element, "graph") ?: return null
-        return Profile(label, graph)
+        val schema = stringOf(element, "schema") ?: return null
+        return Profile(label, schema)
     }
 
     /** The array under [field], in either the Gson or the in-process shape. */
@@ -274,8 +245,9 @@ class RdfArchitectTermLinks(
                 RdfArchitectToolWindowFactory.termDeepLink(
                     target.baseUrl,
                     target.iri,
-                    target.dataset,
-                    profile?.graph,
+                    target.workspace,
+                    profile?.schema,
+                    target.snapshot,
                 ),
             )
         }
@@ -283,7 +255,7 @@ class RdfArchitectTermLinks(
         /** The part of an IRI after its last `#` or `/`. */
         fun localNameOf(iri: String): String = iri.substringAfterLast('#').substringAfterLast('/')
 
-        /** Shows a profile by name, with the graph holding it greyed out beside it. */
+        /** Shows a profile by name, with the schema holding it greyed out beside it. */
         private class ProfileRenderer : ColoredListCellRenderer<Profile>() {
             override fun customizeCellRenderer(
                 list: JList<out Profile>,
@@ -296,33 +268,15 @@ class RdfArchitectTermLinks(
                     return
                 }
                 append(value.label)
-                append("  ${value.graph}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                append("  ${value.schema}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
             }
-        }
-
-        /**
-         * Whether an answer is settled enough to keep until the document changes.
-         *
-         * A null is a failed or timed-out request, not a verdict. An answer whose terms name no
-         * profile at all is the language server saying the schema had not loaded yet — cached, it
-         * would leave Ctrl+Click without its profile chooser for the rest of the document's
-         * revision. Both are one cheap round trip to ask again.
-         */
-        internal fun worthCaching(terms: Terms?): Boolean {
-            if (terms == null) {
-                return false
-            }
-            return terms.terms.isEmpty() || terms.terms.any { it.profiles.isNotEmpty() }
         }
 
         /** Must match the server id registered in plugin.xml. */
         private const val SERVER_ID = "cimvocabcheck-lsp"
         private const val CMD_RDFARCHITECT_TERMS = "cimvocabcheck.rdfArchitectTerms"
 
-        /** Short enough that a Ctrl+hover over a file the server is busy with stays responsive. */
+        /** Short enough that the action stays responsive on a file the server is busy with. */
         private const val TIMEOUT_MS = 800L
-
-        /** Bounds the cache without tracking editor lifecycles; a clear costs one refetch. */
-        private const val MAX_CACHED_DOCUMENTS = 64
     }
 }

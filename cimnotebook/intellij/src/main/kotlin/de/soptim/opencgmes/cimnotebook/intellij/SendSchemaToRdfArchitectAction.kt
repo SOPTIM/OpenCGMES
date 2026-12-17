@@ -29,8 +29,8 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils
  * "CIMNotebook: Send Schema to RDFArchitect". Asks the CIMLangServer for the workspace schema
  * files (`cimvocabcheck.schemaInfo`) and imports them into RDFArchitect, so the workspace schema is
  * browsable there without a manual import: into the tool window's own session when it is connected,
- * where the dataset stays editable and is read live, and otherwise as a read-only snapshot that the
- * browser session loads.
+ * where the workspace stays editable and is read live (and is never overwritten once there), and
+ * otherwise as a read-only snapshot that the browser session loads.
  *
  * Available from Tools, from the RDFArchitect tool window's toolbar, and offered automatically
  * when that tool window opens (see [RdfArchitectSchemaHandoff]).

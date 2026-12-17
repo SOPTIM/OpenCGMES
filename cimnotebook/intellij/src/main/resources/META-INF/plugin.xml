@@ -78,7 +78,7 @@
             <li><b>Server JAR</b> — leave empty to use the JAR bundled with the plugin, or point to your own <code>cimvocabcheck-lsp.jar</code>.</li>
             <li><b>Java executable</b> — leave empty to use the IDE's runtime, or set a path to a Java 21+ executable.</li>
             <li><b>JVM arguments</b> — extra arguments passed before <code>-jar</code>, e.g. <code>-Xmx512m</code>.</li>
-            <li><b>RDFArchitect URL</b> — URL of a running RDFArchitect instance (local or hosted; not bundled) shown in the RDFArchitect tool window.</li>
+            <li><b>RDFArchitect URL</b> — URL of a running RDFArchitect 2.0+ instance (local or hosted; not bundled) shown in the RDFArchitect tool window.</li>
         </ul>
 
         <h3>Validation configuration</h3>

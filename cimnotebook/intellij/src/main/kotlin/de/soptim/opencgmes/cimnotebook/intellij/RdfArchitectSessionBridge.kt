@@ -17,6 +17,7 @@
  */
 package de.soptim.opencgmes.cimnotebook.intellij
 
+import com.google.gson.JsonParser
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.Credentials
 import com.intellij.credentialStore.generateServiceName
@@ -45,10 +46,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Connects the RDFArchitect window of the tool window to the language server, so a workspace can
- * validate against the datasets shown there while they are being edited.
+ * validate against the workspaces shown there while they are being edited.
  *
  * RDFArchitect keeps one working copy per browser session and never publishes it, so reading those
- * datasets means addressing that session. Unlike a VS Code webview — a third-party iframe that has
+ * workspaces means addressing that session. Unlike a VS Code webview — a third-party iframe that has
  * to be asked over `postMessage` — the tool window *is* the plugin's own browser, so its session
  * cookie can simply be read out of it. That asks nothing of RDFArchitect: no session endpoint, no
  * opt-in flag, no assumption about where its API is served from.
@@ -249,7 +250,7 @@ object RdfArchitectSessionBridge {
      * Persists the connection: the instance in the project's own properties, the session id in the
      * password safe.
      *
-     * The id is a credential — it is what makes a browser session's live datasets readable — so it
+     * The id is a credential — it is what makes a browser session's live workspaces readable — so it
      * has no business in `workspace.xml`, which is plain text and travels with a copied project.
      */
     private fun remember(
@@ -285,7 +286,9 @@ object RdfArchitectSessionBridge {
      *
      * A backend session outlives the browser that created it, but not the backend itself. Asking
      * the instance which session an id names tells the two apart: a different answer means the
-     * remembered session is gone.
+     * remembered session is gone. No answer says nothing either way, so the session is kept and
+     * used: an instance that is briefly down must not cost a session it still holds, and the
+     * language server retries a read that fails.
      *
      * Reaches the network, so it must not be called on the EDT.
      */
@@ -295,15 +298,19 @@ object RdfArchitectSessionBridge {
         if (url.isNullOrBlank() || id.isNullOrBlank()) {
             return
         }
-        if (isAlive(url, id)) {
-            val restored = Connection(url, id)
-            project.putUserData(CONNECTION_KEY, restored)
-            send(project, restored)
-            LOG.info("Reconnected to the RDFArchitect session at $url")
-        } else {
-            forget(project)
-            project.putUserData(CONNECTION_KEY, null)
-            LOG.info("The remembered RDFArchitect session at $url is gone")
+        when (sessionState(url, id)) {
+            SessionState.GONE -> {
+                forget(project)
+                project.putUserData(CONNECTION_KEY, null)
+                LOG.info("The remembered RDFArchitect session at $url is gone")
+            }
+
+            SessionState.ALIVE, SessionState.UNKNOWN -> {
+                val restored = Connection(url, id)
+                project.putUserData(CONNECTION_KEY, restored)
+                send(project, restored)
+                LOG.info("Reconnected to the RDFArchitect session at $url")
+            }
         }
     }
 
@@ -387,8 +394,42 @@ object RdfArchitectSessionBridge {
         }
     }
 
+    /** What an instance's answer says about a remembered session. */
+    internal enum class SessionState { ALIVE, GONE, UNKNOWN }
+
     /**
-     * Whether the instance still knows this session — it answers with the caller's own id.
+     * What `GET /api/session`, answered with [body] and [status] for the session [id], says about
+     * that session. RDFArchitect answers with the id of the request's session, and gives a request
+     * whose session it does not know a new one — so another id means the session is gone. Anything
+     * else (an error status, a page without an id) says nothing about it.
+     */
+    internal fun sessionVerdict(
+        status: Int,
+        body: String,
+        id: String,
+    ): SessionState {
+        if (status !in 200..299) {
+            return SessionState.UNKNOWN
+        }
+        val answered =
+            runCatching {
+                JsonParser
+                    .parseString(body)
+                    .asJsonObject
+                    .get("id")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asString
+            }.getOrNull()
+        return when {
+            answered.isNullOrEmpty() -> SessionState.UNKNOWN
+            answered == id -> SessionState.ALIVE
+            else -> SessionState.GONE
+        }
+    }
+
+    /**
+     * What the instance says about this session; see [sessionVerdict]. No answer at all is
+     * [SessionState.UNKNOWN].
      *
      * The id goes into the cookie exactly as it was read out of the browser, which is how every
      * other caller sends it (the language server, the schema handoff, the VS Code extension).
@@ -396,10 +437,10 @@ object RdfArchitectSessionBridge {
      * containing a character that gets escaped, earn a fresh one in reply, and report a perfectly
      * live session as gone on every project open.
      */
-    private fun isAlive(
+    private fun sessionState(
         url: String,
         id: String,
-    ): Boolean =
+    ): SessionState =
         runCatching {
             val request =
                 HttpRequest
@@ -410,6 +451,6 @@ object RdfArchitectSessionBridge {
                     .GET()
                     .build()
             val response = probe(request)
-            response.statusCode() < 400 && response.body().contains(id)
-        }.getOrDefault(false)
+            sessionVerdict(response.statusCode(), response.body(), id)
+        }.getOrDefault(SessionState.UNKNOWN)
 }

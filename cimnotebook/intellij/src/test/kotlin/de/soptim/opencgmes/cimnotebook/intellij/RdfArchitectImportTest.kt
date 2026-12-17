@@ -31,7 +31,7 @@ class RdfArchitectImportTest {
          "state":"AWAITING_PREFIX_RESOLUTION",
          "files":[{"index":0,"fileName":"a.ttl","sizeBytes":111,"state":"PENDING","graphUri":null},
                   {"index":1,"fileName":"b.ttl","sizeBytes":111,"state":"PENDING","graphUri":null}],
-         "importedGraphUris":[],"failedImports":[],"warnings":[],
+         "outcome":null,
          "prefixComparison":[
            {"prefix":"ex:","workspace":null,"imported":[
              {"iri":"http://a.example/#","fileNames":["a.ttl"]},
@@ -46,7 +46,6 @@ class RdfArchitectImportTest {
         RdfArchitectImport.JobStatus(
             "RUNNING",
             states.mapIndexed { i, state -> RdfArchitectImport.FileStatus("f$i.rdf", state) },
-            null,
             null,
             null,
             null,
@@ -97,16 +96,19 @@ class RdfArchitectImportTest {
     }
 
     @Test
-    fun `a finished import reports what it will not display`() {
+    fun `a finished import reports what it could not carry over`() {
         val status =
             RdfArchitectImport.parse(
                 """
-                {"state":"COMPLETED","warnings":[
-                  {"fileName":"EQ.rdf","undisplayableProperties":["cims:foo","cims:bar"]},
-                  {"fileName":"SSH.rdf","undisplayableProperties":[]}]}
+                {"state":"COMPLETED","outcome":{"kind":"GraphsImported","schemaNames":["EQ"],
+                  "failedFileNames":["broken.rdf"],"warnings":[
+                  {"fileName":"EQ.rdf","schemaName":"EQ","items":[
+                    {"resource":"cims:foo","reason":"no domain"},{"resource":"cims:bar"}]},
+                  {"fileName":"SSH.rdf","schemaName":"SSH","items":[]}]}}
                 """.trimIndent(),
             )
         assertTrue(status.isSettled)
-        assertEquals(listOf("EQ.rdf: cims:foo, cims:bar"), RdfArchitectImport.undisplayableProperties(status))
+        assertEquals(listOf("EQ.rdf: cims:foo (no domain), cims:bar"), RdfArchitectImport.uncarriedItems(status))
+        assertEquals(listOf("broken.rdf"), RdfArchitectImport.failedFiles(status))
     }
 }

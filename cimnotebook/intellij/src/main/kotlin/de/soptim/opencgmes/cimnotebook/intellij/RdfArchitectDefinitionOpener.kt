@@ -73,7 +73,13 @@ class RdfArchitectDefinitionOpener : FileEditorManagerListener {
         project.putUserData(RdfArchitectToolWindowFactory.PENDING_TERM_KEY, iri)
         RdfArchitectToolWindowFactory.openUrl(
             project,
-            RdfArchitectToolWindowFactory.termDeepLink(base, iri, fields["dataset"], fields["graph"]),
+            RdfArchitectToolWindowFactory.termDeepLink(
+                base,
+                iri,
+                fields["workspace"],
+                fields["schema"],
+                fields["snapshot"],
+            ),
         )
     }
 
@@ -81,8 +87,8 @@ class RdfArchitectDefinitionOpener : FileEditorManagerListener {
 
     companion object {
         /**
-         * The fields of a term link's path — `class`, and where known `base`, `dataset` and
-         * `graph` — or null when it is not one. The first segment after the authority is the
+         * The fields of a term link's path — `class`, and where known `base`, `workspace`,
+         * `schema` and `snapshot` — or null when it is not one. The first segment after the authority is the
          * language server's percent-encoded `key=value` directive, Base64url-encoded because
          * LSP4IJ percent-decodes a location URI before resolving it.
          */

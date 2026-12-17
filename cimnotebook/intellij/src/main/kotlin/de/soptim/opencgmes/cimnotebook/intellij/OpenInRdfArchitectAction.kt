@@ -58,12 +58,11 @@ class OpenInRdfArchitectAction : AnAction() {
         // lookup waits on the language server and so must not be.
         val document = editor.document
         val offset = editor.caretModel.offset
-        val stamp = document.modificationStamp
         val line = document.getLineNumber(offset)
         val column = offset - document.getLineStartOffset(line)
         ApplicationManager.getApplication().executeOnPooledThread {
             val target =
-                project.service<RdfArchitectTermLinks>().termAt(virtualFile, stamp, line, column)
+                project.service<RdfArchitectTermLinks>().termAt(virtualFile, line, column)
             ApplicationManager.getApplication().invokeLater {
                 if (target != null) {
                     RdfArchitectTermLinks.open(project, editor, target)
@@ -77,7 +76,7 @@ class OpenInRdfArchitectAction : AnAction() {
     /**
      * Resolves the term under the caret through `cimvocabcheck.termInfo` and opens it unpinned —
      * the path for a workspace whose schema does not come from RDFArchitect, where the profiles a
-     * term is declared in say nothing about which RDFArchitect graph holds it.
+     * term is declared in say nothing about which RDFArchitect schema holds it.
      */
     private fun openViaTermInfo(
         project: Project,
