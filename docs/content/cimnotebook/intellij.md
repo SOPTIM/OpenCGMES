@@ -92,7 +92,7 @@ RDFArchitect is where the model is edited, so `Ctrl+Click` **shows the term in t
 tool window** instead of opening a document — nothing is written to disk. A class opens itself; an
 attribute, association or enum entry opens the class that declares it, with the row highlighted.
 A term declared in several profiles still offers the choice first, and the tool window opens on the
-profile you picked rather than on whichever graph RDFArchitect happens to find the term in first.
+profile you picked rather than on whichever schema RDFArchitect happens to find the term in first.
 
 ### Workspace symbol search
 
@@ -110,7 +110,9 @@ window's title bar has **Send Schema**, **Reconnect Session**, **Reload** and **
 actions; if the IDE runtime does not support JCEF, the tool window offers the system browser
 instead.
 
-RDFArchitect is not bundled, and the integration needs **RDFArchitect 1.7.0 or later**. Point
+RDFArchitect is not bundled, and the integration needs **RDFArchitect 2.0 or later**, whose
+[public API](https://github.com/SOPTIM/RDFArchitect/blob/main/docs/content/reference/public-api.md)
+it is built on. Point
 the **RDFArchitect URL** setting at a local
 [docker-compose](https://github.com/SOPTIM/RDFArchitect#quickstart) instance (e.g. `http://localhost:3000`)
 or a hosted deployment.
@@ -146,30 +148,38 @@ While it runs, the background task in the status bar shows which file is being i
 cancelling it stops the import after the current file — the files imported up to then stay in the
 workspace. RDFArchitect normally asks how to handle namespace prefixes that clash; CIMNotebook
 answers for you by keeping each prefix with the namespace the workspace (or else the first file)
-binds it to, and imports the other namespaces without a prefix. Those decisions, and any properties
-RDFArchitect stores but does not display, are reported in a notification (and in the IDE log) once the schema is sent.
+binds it to, and imports the other namespaces without a prefix. Those decisions, and anything
+RDFArchitect stored but could not carry over as the file had it, are reported in a notification (and in the IDE log) once the schema is sent.
 
 When a session is connected (see below), the schema is imported into the tool window's own session
 and stays **editable** there — so changes you make to it are picked up live by validation. Without a
-connection it is imported read-only and bridged in as a snapshot, as before.
+connection it is imported read-only and bridged in as a snapshot.
+
+A workspace of that name already in the connected session is **never overwritten**: it is your
+working copy, edited in RDFArchitect and read by validation, and RDFArchitect would add the files
+next to its schemas rather than replace them. **Send Schema** then says so and offers to show the
+workspace instead. To start over from the schema files, delete the workspace in RDFArchitect and
+send again.
 
 You are not expected to remember to run it. When the tool window opens, CIMNotebook checks what
-this project last sent to that instance and offers to do it for you:
+RDFArchitect has of this project's schema and offers to send it:
 
 | Situation                                                          | What you get                        |
 | ------------------------------------------------------------------ | ----------------------------------- |
+| connected, and the session already has the workspace                | nothing — it is your working copy   |
 | nothing sent yet, or what was sent is gone (the instance restarted) | *"…schema is not in RDFArchitect yet. Import it?"* |
-| the schema files changed since the last send                        | *"…schema changed since it was sent. Update it?"*  |
+| not connected, and the schema files changed since the last send     | *"…schema changed since it was sent. Update it?"*  |
 | the schema is there and unchanged                                   | nothing                              |
 
 The dialog's third button, **Never for This Project**, is remembered in the project's properties,
 so a project you always import by hand stays quiet. When the offer follows an **Open in
 RDFArchitect** that could not find its term, the import lands on that term afterwards.
 
-Re-sending is safe: the workspace is rebuilt from its files rather than merged into the previous one.
-Note that the changed-schema check compares the *files on disk* with what was last sent, so it asks
-about edits made **here**, never about edits made in RDFArchitect — those are not a reason to
-re-import, and with a connected session they are picked up live anyway.
+An **Update** without a connected session is safe: every send without one goes to a fresh session
+and a new snapshot, so nothing is merged into the previous one. The changed-schema check compares
+the *files on disk* with what was last sent, so it asks about edits made **here**, never about edits
+made in RDFArchitect — those are not a reason to re-import, and with a connected session they are
+picked up live anyway.
 
 ### Live workspaces
 

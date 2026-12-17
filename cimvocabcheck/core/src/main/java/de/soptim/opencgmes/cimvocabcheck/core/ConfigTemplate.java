@@ -49,8 +49,8 @@ public final class ConfigTemplate {
           // "schemas": ["schemas/MyEquipment.rdf", "schemas/MyTopology.rdf"],
 
           // --- ...or a model curated in RDFArchitect ------------------------------------
-          // A dataset name validates against that dataset in the RDFArchitect view open in
-          // your IDE, as you edit it. A link (snapshot or ?dataset=) pins a fixed source and
+          // A workspace name validates against that workspace in the RDFArchitect view open in
+          // your IDE, as you edit it. A link (snapshot or ?workspace=) pins a fixed source and
           // needs no editor — use that form for CI.
           // "rdfArchitect": "cgmes-3.0",
           // "rdfArchitect": "http://localhost:3000/?snapshot=<token>",

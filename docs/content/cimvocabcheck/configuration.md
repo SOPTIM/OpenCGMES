@@ -96,8 +96,9 @@ If you omit both, no schema is loaded and validation is syntax-only (unless a
 
 Validate against the model as it is curated in a running
 [RDFArchitect](https://github.com/SOPTIM/RDFArchitect) rather than against files on disk. The schema
-is read over its REST API, so no SPARQL endpoint and no access to its store are needed, and it needs
-RDFArchitect 1.7.0 or later.
+is read over its public REST API, so no SPARQL endpoint and no access to its store are needed, and
+it needs RDFArchitect 2.0 or later. Each schema of the workspace becomes a named graph named after
+the schema.
 
 **A workspace name** validates against that workspace **as you edit it** — the language server reads the
 very working copy shown in the editor's RDFArchitect view, so a class you add there is known to the

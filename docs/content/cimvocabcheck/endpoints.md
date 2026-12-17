@@ -151,16 +151,17 @@ against it *as you edit it*:
 SELECT * WHERE { ?s a cim:ACLineSegment }
 ```
 
-or give a **link** — a snapshot from the **Share** dialog, or an instance URL with `?dataset=<name>`
-— to pin a fixed source that needs no editor:
+or give a **link** — a snapshot from the **Share** dialog, or an instance URL with
+`?workspace=<name>` — to pin a fixed source that needs no editor:
 
 ```sparql
 # [rdfarchitect=http://localhost:3000/?snapshot=ffPKWuq2hw8WKBRn5VwEOA]
 SELECT * WHERE { ?s a cim:ACLineSegment }
 ```
 
-The graphs are exported over RDFArchitect's REST API and then run through exactly the pipeline above,
-so profile detection and per-graph scoping work the same way. A live workspace is re-read when its
+The schemas are exported over RDFArchitect's public REST API (RDFArchitect 2.0 or later), each into
+a named graph named after the schema, and then run through exactly the pipeline above, so profile
+detection and per-graph scoping work the same way. A live workspace is re-read when its
 change log moves, so an edit made in the view reaches the next validation without a reload; the
 change log is polled at most every few seconds, so a burst of typing costs one small request.
 

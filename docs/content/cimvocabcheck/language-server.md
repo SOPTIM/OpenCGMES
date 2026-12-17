@@ -54,8 +54,9 @@ The server provides, for `.rq` / `.sparql` (SPARQL) and `.ttl` / `.shacl` (SHACL
   editor embeds, so a workspace named in the config is read from that session
   [as it is edited](/cimvocabcheck/configuration#live-workspaces); no arguments disconnects), and
   `cimvocabcheck.rdfArchitectTerms` (`[uri]` → the instance and workspace a document's schema comes
-  from and the ranges of the terms it names, each with the profiles declaring it and the graph
-  holding each profile, or `null` when the schema comes from anywhere else; backs the editors'
+  from, the snapshot it is read from if any, and the ranges of the terms it names, each with the
+  profiles declaring it and the RDFArchitect schema holding each profile, or `null` when the schema
+  comes from anywhere else; backs the editors'
   **Open in RDFArchitect** action and its profile chooser).
 
 ## Configuration discovery
