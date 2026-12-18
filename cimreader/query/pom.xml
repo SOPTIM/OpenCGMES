@@ -37,6 +37,8 @@
     <ver.core>0.0.0-SNAPSHOT</ver.core>
     <ver.spring-boot>4.0.0</ver.spring-boot>
     <ver.lombok>1.18.42</ver.lombok>
+    <ver.jmh>1.37</ver.jmh>
+    <jmh.args>de.soptim.opencgmes.cimreader.query.benchmark -rf json -rff target/jmh-result-query.json</jmh.args>
   </properties>
 
   <dependencyManagement>
@@ -56,6 +58,25 @@
       <groupId>de.soptim.opencgmes</groupId>
       <artifactId>cimreader-core</artifactId>
       <version>${ver.core}</version>
+    </dependency>
+    <dependency>
+      <groupId>de.soptim.opencgmes</groupId>
+      <artifactId>cimreader-core</artifactId>
+      <version>${ver.core}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openjdk.jmh</groupId>
+      <artifactId>jmh-core</artifactId>
+      <version>${ver.jmh}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openjdk.jmh</groupId>
+      <artifactId>jmh-generator-annprocess</artifactId>
+      <version>${ver.jmh}</version>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -120,7 +141,22 @@
               <artifactId>lombok</artifactId>
               <version>${ver.lombok}</version>
             </path>
+            <path>
+              <groupId>org.openjdk.jmh</groupId>
+              <artifactId>jmh-generator-annprocess</artifactId>
+              <version>${ver.jmh}</version>
+            </path>
           </annotationProcessorPaths>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <classpathScope>test</classpathScope>
+          <executable>java</executable>
+          <commandlineArgs>-classpath %classpath org.openjdk.jmh.Main ${jmh.args}</commandlineArgs>
         </configuration>
       </plugin>
     </plugins>

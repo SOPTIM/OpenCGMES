@@ -36,6 +36,13 @@
 
     <ver.cimxml>0.0.0-SNAPSHOT</ver.cimxml>
     <ver.junit4>4.13.2</ver.junit4>
+    <ver.jmh>1.37</ver.jmh>
+
+    <jmh.include>de.soptim.opencgmes.cimreader.core.benchmark.(FullModelLoadBenchmark|ParseOnlyBenchmark)</jmh.include>
+    <jmh.params>-p size=S,M,L</jmh.params>
+    <jmh.full.args>${jmh.include} ${jmh.params} -wi 2 -i 3 -prof gc -rf json -rff target/jmh-result-full.json</jmh.full.args>
+    <jmh.memory.args>de.soptim.opencgmes.cimreader.core.benchmark.FullModelLoadBenchmark ${jmh.params} -jvmArgsAppend "-Xms24g -Xmx24g -XX:+UseG1GC -Xmn64m" -wi 1 -i 3 -rf json -rff target/jmh-result-memory.json</jmh.memory.args>
+    <jmh.args>${jmh.include} -prof gc -rf json -rff target/jmh-result-quick.json</jmh.args>
   </properties>
 
   <dependencies>
@@ -46,11 +53,101 @@
     </dependency>
 
     <dependency>
+      <groupId>org.openjdk.jmh</groupId>
+      <artifactId>jmh-core</artifactId>
+      <version>${ver.jmh}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.openjdk.jmh</groupId>
+      <artifactId>jmh-generator-annprocess</artifactId>
+      <version>${ver.jmh}</version>
+      <scope>test</scope>
+    </dependency>
+
+    <dependency>
       <groupId>junit</groupId>
       <artifactId>junit</artifactId>
       <version>${ver.junit4}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <release>25</release>
+          <annotationProcessorPaths>
+            <path>
+              <groupId>org.openjdk.jmh</groupId>
+              <artifactId>jmh-generator-annprocess</artifactId>
+              <version>${ver.jmh}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <configuration>
+          <classpathScope>test</classpathScope>
+          <executable>java</executable>
+          <commandlineArgs>-classpath %classpath org.openjdk.jmh.Main ${jmh.args}</commandlineArgs>
+        </configuration>
+        <executions>
+          <execution>
+            <id>full</id>
+            <configuration>
+              <commandlineArgs>-classpath %classpath org.openjdk.jmh.Main ${jmh.full.args}</commandlineArgs>
+            </configuration>
+          </execution>
+          <execution>
+            <id>memory</id>
+            <configuration>
+              <commandlineArgs>-classpath %classpath org.openjdk.jmh.Main ${jmh.memory.args}</commandlineArgs>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>test-jar</goal>
+            </goals>
+            <configuration>
+              <!-- Keep the core benchmark list out of dependent modules. -->
+              <excludes>
+                <exclude>META-INF/BenchmarkList</exclude>
+                <exclude>META-INF/CompilerHints</exclude>
+              </excludes>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <profile>
+      <id>bench-full</id>
+      <properties>
+        <jmh.args>${jmh.full.args}</jmh.args>
+      </properties>
+    </profile>
+    <profile>
+      <id>bench-memory</id>
+      <properties>
+        <jmh.args>${jmh.memory.args}</jmh.args>
+      </properties>
+    </profile>
+  </profiles>
 
 </project>
