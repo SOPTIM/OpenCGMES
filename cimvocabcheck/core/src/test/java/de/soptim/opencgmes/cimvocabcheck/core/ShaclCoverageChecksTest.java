@@ -18,12 +18,14 @@
 
 package de.soptim.opencgmes.cimvocabcheck.core;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfsSchemaIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.ShaclValidationResult;
 import org.apache.jena.graph.Graph;
+import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
 import org.apache.jena.sparql.graph.GraphFactory;
@@ -62,7 +64,10 @@ public class ShaclCoverageChecksTest {
           + "cim:IdentifiedObject.name a rdf:Property ;\n"
           + "  rdfs:domain cim:IdentifiedObject ; rdfs:range xsd:string .\n"
           + "cim:ACLineSegment.r a rdf:Property ;\n"
-          + "  rdfs:domain cim:ACLineSegment ; rdfs:range xsd:float .\n";
+          + "  rdfs:domain cim:ACLineSegment ; rdfs:range xsd:float .\n"
+          + "cim:Document a rdfs:Class .\n"
+          + "cim:Document.conformsTo a rdf:Property ;\n"
+          + "  rdfs:domain cim:Document ; rdfs:range xsd:anyURI .\n";
 
   private static final String PREFIXES =
       "@prefix sh:   <http://www.w3.org/ns/shacl#> .\n"
@@ -150,6 +155,36 @@ public class ShaclCoverageChecksTest {
     assertFalse(has(r, SparqlValidationCode.UNKNOWN_CLASS));
     assertFalse(has(r, SparqlValidationCode.UNKNOWN_VOCABULARY_TERM));
     assertTrue(has(r, SparqlValidationCode.NON_STANDARD_HEADER_TERM));
+  }
+
+  @Test
+  public void inQualifiedValueShape_valuesOfDatatypeProperty_notCheckedAsTerms() {
+    var r =
+        shacl(
+            "ex:ConformsTo a sh:PropertyShape ; sh:path cim:Document.conformsTo ;\n"
+                + "  sh:qualifiedValueShape [ sh:in ( <https://example.org/profile/1.0> ) ] ;\n"
+                + "  sh:qualifiedMinCount 1 .\n"
+                + "ex:Detached a sh:NodeShape ;\n"
+                + "  sh:qualifiedValueShape [ sh:in ( <https://example.org/profile/2.0> ) ] ;\n"
+                + "  sh:qualifiedMinCount 1 .");
+    assertFalse(has(r, SparqlValidationCode.UNKNOWN_CLASS));
+  }
+
+  @Test
+  public void inQualifiedValueShape_typoInEnumMember_flaggedAtTheEnclosingShape() {
+    var r =
+        shacl(
+            "ex:UnitType a sh:PropertyShape ; sh:path cim:WindGeneratingUnit.windGenUnitType ;\n"
+                + "  sh:qualifiedValueShape [ sh:in ( cim:WindGenUnitKind.offshroe ) ] ;\n"
+                + "  sh:qualifiedMinCount 1 .");
+    var flagged =
+        r.shapeAnnotations().stream()
+            .filter(a -> a.code() == SparqlValidationCode.INVALID_ENUM_VALUE)
+            .toList();
+    assertEquals(flagged.toString(), 1, flagged.size());
+    assertEquals(CIM + "WindGenUnitKind.offshroe", flagged.get(0).term().getURI());
+    assertEquals(
+        NodeFactory.createURI("http://example.org/UnitType"), flagged.get(0).locationHint());
   }
 
   // ---- A9: sh:hasValue --------------------------------------------------------------------

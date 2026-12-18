@@ -129,6 +129,13 @@ public final class ShaclShapeAnalyzer {
       List.of(Shacl.PROPERTY, Shacl.NODE);
 
   /**
+   * Links from a shape to a shape nested in it, followed backwards to find the named shape a
+   * finding on an anonymous shape is reported at.
+   */
+  private static final List<Node> NESTING_LINKS =
+      List.of(Shacl.PROPERTY, Shacl.NODE, Shacl.QUALIFIED_VALUE_SHAPE);
+
+  /**
    * Predicates whose URI subject counts as a local term definition — the subject is being declared
    * (typed, sub-classed, sub-propertied, or given a domain/range), not merely referenced.
    */
@@ -1060,6 +1067,11 @@ public final class ShaclShapeAnalyzer {
    * unknown to every CIM index (class, property, enumeration member) is reported as a missing term.
    * Literal members, standard/open/header terms and locally declared terms are left alone;
    * closed-namespace typos are handled by {@link #checkVocabularyTerms}.
+   *
+   * <p>A {@code sh:qualifiedValueShape} has no {@code sh:path} of its own; its {@code sh:in} is
+   * checked against the range of the property shape that holds it. Its members are left alone when
+   * that range is unknown or a datatype, because they are then data values, such as the profile
+   * IRIs a {@code dcterms:conformsTo} value may take, not CIM terms.
    */
   private void checkInLists(
       Graph g,
@@ -1077,7 +1089,17 @@ public final class ShaclShapeAnalyzer {
           continue;
         }
         Node prop = simplePathProperty(g, shape);
+        boolean qualified =
+            prop == null && g.contains(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, shape);
+        if (qualified) {
+          prop = enclosingPathProperty(g, shape);
+        }
         Set<Node> ranges = prop == null ? Set.of() : schemaIndex.rangesOf(prop, scope);
+        if (qualified
+            && (ranges.isEmpty()
+                || ranges.stream().allMatch(r -> r.isURI() && isDatatypeRange(r.getURI())))) {
+          continue;
+        }
         Set<Node> enumMembers = schemaIndex.enumMembersIfAllEnumerated(ranges, scope);
         Node hint = resolveHintNode(g, shape);
         var members = new ArrayList<Node>();
@@ -1336,11 +1358,42 @@ public final class ShaclShapeAnalyzer {
   }
 
   /**
+   * Returns the {@code sh:path} property of the shape that holds {@code qualifiedShape} as its
+   * {@code sh:qualifiedValueShape}, walking up nested qualified value shapes, or {@code null} if
+   * none of them has a simple path.
+   */
+  private static Node enclosingPathProperty(Graph g, Node qualifiedShape) {
+    var visited = new HashSet<Node>();
+    var frontier = new ArrayDeque<Node>();
+    frontier.add(qualifiedShape);
+    visited.add(qualifiedShape);
+    while (!frontier.isEmpty()) {
+      var it = g.find(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, frontier.poll());
+      try {
+        while (it.hasNext()) {
+          Node holder = it.next().getSubject();
+          Node prop = simplePathProperty(g, holder);
+          if (prop != null) {
+            return prop;
+          }
+          if (visited.add(holder)) {
+            frontier.add(holder);
+          }
+        }
+      } finally {
+        closeQuietly(it);
+      }
+    }
+    return null;
+  }
+
+  /**
    * Resolves a {@link SourceLocator} disambiguation hint for a violation found on {@code
    * shapeNode}: the node itself when it is a URI (the common case — a top-level named shape), or
-   * else the nearest named ancestor reachable by walking {@code sh:property}/{@code sh:node} links
-   * backwards (an anonymous property shape nested inside a named node shape, e.g. {@code ex:Shape
-   * sh:property [ sh:path ... ] }).
+   * else the nearest named ancestor reachable by walking {@code sh:property}/{@code sh:node}/{@code
+   * sh:qualifiedValueShape} links backwards (an anonymous property shape nested inside a named node
+   * shape, e.g. {@code ex:Shape sh:property [ sh:path ... ] }, or the anonymous qualified value
+   * shape of a named property shape).
    *
    * <p>Without this, two shapes that reference the very same offending term (e.g. the same
    * misspelled class used as {@code sh:targetClass} on two different shapes) would each produce an
@@ -1367,7 +1420,7 @@ public final class ShaclShapeAnalyzer {
     visited.add(shapeNode);
     while (!frontier.isEmpty()) {
       Node cur = frontier.poll();
-      for (Node link : DEACTIVATION_PROPAGATING_LINKS) {
+      for (Node link : NESTING_LINKS) {
         var it = g.find(Node.ANY, link, cur);
         try {
           while (it.hasNext()) {
