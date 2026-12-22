@@ -111,7 +111,7 @@ intermediate bindings are transient and not expected to be type-annotated).
 
 **SHACL features not checked** (they require data or boolean-shape reasoning):
 `sh:pattern`/`sh:flags`, `sh:uniqueLang`, the nested shape of `sh:qualifiedValueShape` (only its
-counts are checked), `sh:or`/`sh:and`/`sh:not`/`sh:xone`, and `sh:targetNode`. The
+counts and its `sh:in` values are checked), `sh:or`/`sh:and`/`sh:not`/`sh:xone`, and `sh:targetNode`. The
 shape-declared **`sh:severity`** is not honored either — findings use CIMVocabCheck's own
 `ERROR`/`WARN` mapping (adjust it globally with [`strictness`](/cimvocabcheck/configuration#strictness))
 rather than the severity a shape declares.

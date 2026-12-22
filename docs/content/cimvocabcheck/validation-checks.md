@@ -231,7 +231,10 @@ Beyond the range checks, several value-level SHACL constraints are validated:
 - **`sh:in`** — every URI member of the value list is checked. When the property's range is a known
   enumeration, a member that is not one of its values is reported as `INVALID_ENUM_VALUE`;
   otherwise a member that is unknown to every index (class, property, enumeration member) is flagged
-  as a missing term. Literal members are skipped.
+  as a missing term. Literal members are skipped. An `sh:in` in a `sh:qualifiedValueShape` is checked
+  against the range of the property shape that holds it; when that range is unknown or a datatype,
+  its members are data values (for example profile IRIs as `dcterms:conformsTo` values) and are not
+  checked.
 - **`sh:hasValue`** — when the property's range is a known enumeration, a required value that is not
   one of its members is reported as `INVALID_ENUM_VALUE`.
 - **`sh:datatype`** — a value in the XSD namespace that is not a valid XSD 1.1 datatype is reported
