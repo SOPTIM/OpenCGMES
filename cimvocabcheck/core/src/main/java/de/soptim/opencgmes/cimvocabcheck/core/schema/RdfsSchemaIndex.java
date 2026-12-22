@@ -490,23 +490,48 @@ public final class RdfsSchemaIndex implements SchemaIndex {
    * information for CIM profiles, because CIM uses {@code cims:dataType} (which the registry
    * resolves to an XSD {@link org.apache.jena.datatypes.RDFDatatype}) rather than {@code
    * rdfs:range}. Without this step, {@code DATATYPE_MISMATCH} cannot fire on real CIM data.
+   *
+   * <p>Header profiles are indexed too, under the keys {@link #versionIrisOf} gives them, so the
+   * terms of a model header (IEC 61970-552 {@code md:} and {@code dm:}) are known whenever its
+   * header profile is loaded.
    */
   public static RdfsSchemaIndex fromCimRegistry(CimProfileRegistry registry) {
     var b = builder();
     for (CimProfile profile : registry.getRegisteredProfiles()) {
-      if (profile.isHeaderProfile()) {
-        continue; // header profiles are not addressable by version IRI
-      }
-      Set<Node> versionIris = profile.getOwlVersionIris();
+      // The registry keys header profiles by their cim namespace, not by version IRI.
       Map<Node, CimProfileRegistry.PropertyInfo> infos =
-          registry.getPropertiesAndDatatypes(versionIris);
-      for (Node iriNode : versionIris) {
-        VersionIri v = new VersionIri(iriNode);
+          profile.isHeaderProfile()
+              ? registry.getHeaderPropertiesAndDatatypes(profile.getCimNamespace())
+              : registry.getPropertiesAndDatatypes(profile.getOwlVersionIris());
+      for (VersionIri v : versionIrisOf(profile)) {
         ProfileSchema baseline = indexGraph(v, profile);
         b.addProfile(enrichWithCimPropertyInfo(v, baseline, infos));
       }
     }
     return b.build();
+  }
+
+  /**
+   * Returns the keys a registered profile is indexed under: its {@code owl:versionIRI}s, or, for a
+   * header profile that declares none (the CGMES 2.4.15 file header, for example), the IRI of its
+   * profile package, such as {@code cim:Package_FileHeaderProfile}.
+   *
+   * @param profile a profile of a {@link CimProfileRegistry}
+   * @return the keys, empty for a header profile with neither a version IRI nor a package
+   */
+  public static Set<VersionIri> versionIrisOf(CimProfile profile) {
+    var keys = new LinkedHashSet<VersionIri>();
+    Set<Node> versionIris = profile.getOwlVersionIris();
+    if (versionIris != null) {
+      versionIris.forEach(iri -> keys.add(new VersionIri(iri)));
+    }
+    if (keys.isEmpty() && profile.isHeaderProfile()) {
+      Node profilePackage = profile.getProfilePackage();
+      if (profilePackage != null && profilePackage.isURI()) {
+        keys.add(new VersionIri(profilePackage));
+      }
+    }
+    return keys;
   }
 
   /**

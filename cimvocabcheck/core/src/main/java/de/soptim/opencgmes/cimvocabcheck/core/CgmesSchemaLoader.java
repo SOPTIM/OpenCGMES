@@ -340,10 +340,8 @@ public final class CgmesSchemaLoader {
         CimProfile profile = parser.parseCimProfile(f);
         try {
           registry.register(profile);
-          if (!profile.isHeaderProfile()) {
-            for (Node iriNode : profile.getOwlVersionIris()) {
-              sourcePaths.put(new VersionIri(iriNode), f);
-            }
+          for (VersionIri key : RdfsSchemaIndex.versionIrisOf(profile)) {
+            sourcePaths.put(key, f);
           }
           LOG.debug("Loaded schema: {}", f.getFileName());
         } catch (IllegalArgumentException dup) {

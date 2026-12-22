@@ -146,6 +146,96 @@ public class IndexFromGraphsTest {
     }
   }
 
+  private static final String MD = "http://iec.ch/TC57/61970-552/ModelDescription/1#";
+
+  /**
+   * A minimal CIM 17 file header profile as CGMES 3.0 ships it: classes in the 61970-552 {@code md}
+   * namespace, belonging to {@code cim:Package_FileHeaderProfile}, and an ontology only if {@code
+   * ontology} is not empty.
+   */
+  private static Graph headerProfileGraph(String ontology) {
+    String ttl =
+        """
+        @prefix cim:  <http://iec.ch/TC57/CIM100#> .
+        @prefix cims: <http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#> .
+        @prefix md:   <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+        @prefix owl:  <http://www.w3.org/2002/07/owl#> .
+        @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+        @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+        cim:Package_FileHeaderProfile a cims:ClassCategory .
+        md:FullModel a rdfs:Class ; cims:belongsToCategory cim:Package_FileHeaderProfile .
+        md:Model.description a rdf:Property ; rdfs:domain md:FullModel .
+        """
+            + ontology;
+    Model m = ModelFactory.createDefaultModel();
+    RDFParser.fromString(ttl, Lang.TURTLE).parse(m);
+    return m.getGraph();
+  }
+
+  @Test
+  public void indexFromGraphs_headerProfile_indexesItsTerms() throws Exception {
+    RdfsSchemaIndex index =
+        CgmesSchemaLoader.indexFromGraphs(
+            List.of(profileGraphWithoutCimPrefix(), headerProfileGraph("")));
+
+    assertFalse(
+        "md:FullModel should be in the index",
+        index.findClass(NodeFactory.createURI(MD + "FullModel")).isEmpty());
+    assertFalse(
+        "md:Model.description should be in the index",
+        index.findProperty(NodeFactory.createURI(MD + "Model.description")).isEmpty());
+  }
+
+  @Test
+  public void validateShacl_headerShapesAgainstAllProfiles_reportNoUnknownTerms() throws Exception {
+    RdfsSchemaIndex index =
+        CgmesSchemaLoader.indexFromGraphs(
+            List.of(profileGraphWithoutCimPrefix(), headerProfileGraph("")));
+    String shapes =
+        """
+        @prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+        @prefix sh: <http://www.w3.org/ns/shacl#> .
+
+        <http://example.org/FullModelShape> a sh:NodeShape ;
+            sh:targetClass md:FullModel ;
+            sh:property [ sh:path md:Model.description ; sh:maxCount 1 ] .
+        """;
+    Model m = ModelFactory.createDefaultModel();
+    RDFParser.fromString(shapes, Lang.TURTLE).parse(m);
+
+    var result = new SparqlValidationApi(index).validateShacl(m.getGraph(), index.getAllProfiles());
+
+    var unknown =
+        result.shapeAnnotations().stream()
+            .filter(
+                a ->
+                    a.code() == SparqlValidationCode.UNKNOWN_CLASS
+                        || a.code() == SparqlValidationCode.UNKNOWN_PROPERTY)
+            .toList();
+    assertTrue("header terms must be known; got: " + unknown, unknown.isEmpty());
+  }
+
+  @Test
+  public void indexFromGraphs_headerProfile_isKeyedByItsVersionIriOrElseItsPackage()
+      throws Exception {
+    String versionIri = "http://iec.ch/TC57/61970-552/ModelDescription/1";
+    RdfsSchemaIndex withVersionIri =
+        CgmesSchemaLoader.indexFromGraphs(
+            List.of(
+                headerProfileGraph(
+                    "<http://example.org/Header> a owl:Ontology ; owl:versionIRI <"
+                        + versionIri
+                        + "> .")));
+    RdfsSchemaIndex withoutVersionIri =
+        CgmesSchemaLoader.indexFromGraphs(List.of(headerProfileGraph("")));
+
+    assertEquals(List.of(VersionIri.of(versionIri)), withVersionIri.getAllProfiles());
+    assertEquals(
+        List.of(VersionIri.of(CIM100 + "Package_FileHeaderProfile")),
+        withoutVersionIri.getAllProfiles());
+  }
+
   @Test
   public void plainNonCimDataYieldsNoCimProfilesFoundCode() {
     try {
