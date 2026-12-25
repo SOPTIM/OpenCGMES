@@ -22,8 +22,11 @@ import static de.soptim.opencgmes.cimvocabcheck.core.analysis.TriplePatternRefer
 
 import de.soptim.opencgmes.cimvocabcheck.core.InvalidQueryException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.query.Query;
@@ -77,6 +80,12 @@ public final class SparqlQueryAnalyzer {
    * so are left untouched, while only genuinely relative references are resolved against it.
    */
   public static final String RELATIVE_IRI_BASE = "https://opencgmes.soptim.de/cimvocabcheck/base/";
+
+  /**
+   * Matches the position in a Jena parser message: "at line N, column C" or "Line N, column C:".
+   */
+  private static final Pattern MESSAGE_POSITION =
+      Pattern.compile("(?i)\\bline (\\d+), column (\\d+)");
 
   /** Parses the query and runs the analysis. */
   public SparqlQueryAnalysis analyze(String queryString) throws InvalidQueryException {
@@ -293,6 +302,36 @@ public final class SparqlQueryAnalyzer {
     } catch (QueryException e) {
       throw new InvalidQueryException(messageOf(e), e);
     }
+  }
+
+  /**
+   * Returns the error to report for a text that is neither a valid query nor a valid update.
+   *
+   * <p>A parser rejects a statement of the other kind at its first keyword, so the error further
+   * into the text comes from the parser that matches the statement. When both errors are equally
+   * far, the query error is returned.
+   *
+   * @param queryError the error from {@link #parse}
+   * @param updateError the error from {@link #parseUpdate} for the same text
+   */
+  public static InvalidQueryException moreRelevantError(
+      InvalidQueryException queryError, InvalidQueryException updateError) {
+    return Arrays.compare(messagePosition(updateError), messagePosition(queryError)) > 0
+        ? updateError
+        : queryError;
+  }
+
+  /**
+   * Returns the line and column named in the error message. {@link InvalidQueryException#line()} is
+   * not used because it is the last token the parser accepted, not the one it rejected. A message
+   * without a position (e.g. a variable scope error, or too deep nesting) counts as the end of the
+   * text, since a parser only gets there with a statement of its own kind.
+   */
+  private static int[] messagePosition(InvalidQueryException e) {
+    Matcher m = MESSAGE_POSITION.matcher(e.getMessage());
+    return m.find()
+        ? new int[] {Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2))}
+        : new int[] {Integer.MAX_VALUE, Integer.MAX_VALUE};
   }
 
   /**

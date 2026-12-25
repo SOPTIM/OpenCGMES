@@ -133,8 +133,9 @@ public final class SparqlValidationApi {
    * <p>The input is auto-detected: if it parses as a SPARQL query (SELECT / CONSTRUCT / ASK /
    * DESCRIBE) it is validated as a query; otherwise it is attempted as a SPARQL Update request
    * (INSERT DATA, DELETE WHERE, INSERT/DELETE … WHERE, CREATE GRAPH, DROP GRAPH, or multiple such
-   * operations separated by {@code ;}). If neither parse succeeds, the query parse error is
-   * returned as a {@code SYNTAX_ERROR} annotation.
+   * operations separated by {@code ;}). If neither parse succeeds, the error of the parser that
+   * matches the statement is returned as a {@code SYNTAX_ERROR} annotation, see {@link
+   * SparqlQueryAnalyzer#moreRelevantError}.
    */
   public SparqlValidationResult validateSparql(String input) {
     return validateAutoDetect(
@@ -174,7 +175,7 @@ public final class SparqlValidationApi {
     Objects.requireNonNull(input, "input");
     DefaultPrefixes.InjectionResult inj = DefaultPrefixes.inject(input, DefaultPrefixes.BUILT_IN);
     SparqlQueryAnalyzer analyzer = new SparqlQueryAnalyzer();
-    InvalidQueryException queryError;
+    InvalidQueryException error;
     try {
       Query query = analyzer.parse(inj.text());
       var warnings = UnusedVariableCheck.check(query, inj.text());
@@ -186,26 +187,15 @@ public final class SparqlValidationApi {
           ? adjustLineNumbers(raw, input, inj.injectedLineCount())
           : new SparqlValidationResult(input, null, warnings);
     } catch (InvalidQueryException e) {
-      queryError = e; // remember the query error; it is more informative than the update one
+      error = e;
     }
     try {
       analyzer.parseUpdate(inj.text());
       return new SparqlValidationResult(input, null, List.of());
-    } catch (InvalidQueryException ignored) {
-      // Both parsers rejected the input — fall through and report the query parse error.
+    } catch (InvalidQueryException e) {
+      error = SparqlQueryAnalyzer.moreRelevantError(error, e);
     }
-    var annotation =
-        new SparqlValidationAnnotation(
-            SparqlValidationSeverity.ERROR,
-            queryError.line(),
-            queryError.column(),
-            queryError.getMessage(),
-            SparqlValidationCode.SYNTAX_ERROR,
-            null,
-            List.of(),
-            List.of(),
-            null);
-    SparqlValidationResult raw = new SparqlValidationResult(inj.text(), null, List.of(annotation));
+    SparqlValidationResult raw = SparqlQueryValidator.syntaxErrorResult(inj.text(), error);
     return inj.injectedLineCount() > 0
         ? adjustLineNumbers(raw, input, inj.injectedLineCount())
         : raw;
@@ -324,30 +314,26 @@ public final class SparqlValidationApi {
   }
 
   private SparqlValidationResult validateAutoDetectRaw(String input, ValidationScope scope) {
-    // Try query first; fall back to update if the query parse fails. Parse exactly once here,
-    // using the same base URI the analyzer uses, and hand the parsed Query to the validator so
-    // the text is not parsed a second time and relative-IRI resolution is identical to the
-    // validation step.
+    // Try query first; fall back to update if the query parse fails. The parsed statement is
+    // handed to the validator so the text is not parsed a second time.
+    SparqlQueryAnalyzer analyzer = new SparqlQueryAnalyzer();
+    InvalidQueryException error;
     try {
-      Query query = QueryFactory.create(input, SparqlQueryAnalyzer.RELATIVE_IRI_BASE);
-      return validator.validate(query, input, scope);
-    } catch (QueryException ignored) {
-      SparqlValidationResult updateResult = validator.validateUpdate(input, scope);
-      boolean updateAlsoFailed =
-          updateResult.annotations().stream()
-              .anyMatch(a -> a.code() == SparqlValidationCode.SYNTAX_ERROR);
-      if (!updateAlsoFailed) {
-        return updateResult;
-      }
-
-      // Both parsers failed. Try splitting on ';' separators (multi-query file).
-      List<QuerySegment> segments = splitQuerySegments(input);
-      if (segments.size() > 1) {
-        return validateQuerySegments(segments, input, scope);
-      }
-      // Single segment that didn't parse — return the query error (more informative).
-      return validator.validate(input, scope);
+      return validator.validate(analyzer.parse(input), input, scope);
+    } catch (InvalidQueryException e) {
+      error = e;
     }
+    try {
+      return validator.validateUpdate(analyzer.parseUpdate(input), input, scope);
+    } catch (InvalidQueryException e) {
+      error = SparqlQueryAnalyzer.moreRelevantError(error, e);
+    }
+
+    // Both parsers failed. Try splitting on ';' separators (multi-query file).
+    List<QuerySegment> segments = splitQuerySegments(input);
+    return segments.size() > 1
+        ? validateQuerySegments(segments, input, scope, error)
+        : SparqlQueryValidator.syntaxErrorResult(input, error);
   }
 
   /**
@@ -431,11 +417,14 @@ public final class SparqlValidationApi {
 
   /**
    * Validates each segment independently and merges the annotations, adjusting line numbers so they
-   * point into the original (multi-query) file rather than the individual segment. Falls back to a
-   * single whole-file validation if any segment fails to parse as a query.
+   * point into the original (multi-query) file rather than the individual segment. Reports {@code
+   * wholeFileError} if any segment fails to parse as a query.
    */
   private SparqlValidationResult validateQuerySegments(
-      List<QuerySegment> segments, String original, ValidationScope scope) {
+      List<QuerySegment> segments,
+      String original,
+      ValidationScope scope,
+      InvalidQueryException wholeFileError) {
     int prefixLineCount =
         (int)
             Arrays.stream(original.split("\n", -1))
@@ -447,7 +436,7 @@ public final class SparqlValidationApi {
       try {
         QueryFactory.create(seg.text());
       } catch (QueryException e) {
-        return validator.validate(original, scope);
+        return SparqlQueryValidator.syntaxErrorResult(original, wholeFileError);
       }
       // lineOffset: how many lines to add to convert a segment line number (1-based)
       // to the original file line number. Lines within the PREFIX block need no
