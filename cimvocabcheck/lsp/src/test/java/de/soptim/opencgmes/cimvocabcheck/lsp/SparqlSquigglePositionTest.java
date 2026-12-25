@@ -23,8 +23,6 @@ import static org.junit.Assert.*;
 import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationAnnotation;
 import de.soptim.opencgmes.cimvocabcheck.core.SparqlValidationApi;
 import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfsSchemaIndex;
-import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSourceMapper;
-import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSparql;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.ShaclValidationResult;
 import java.util.List;
 import org.apache.jena.graph.Graph;
@@ -227,9 +225,58 @@ public class SparqlSquigglePositionTest {
     assertEquals("squiggle end col", 5, d.getRange().getEnd().getCharacter());
   }
 
+  /** Undeclared prefix in a query: squiggle on the prefixed name, not on the first line. */
+  @Test
+  public void sparql_undeclaredPrefixInQuery_squiggleOnPrefixedName() {
+    assertSquiggle("SELECT * WHERE {\n  ?s nope:x ?o\n}\n", 1, 5, 11);
+  }
+
+  /** Undeclared prefix in an update: squiggle on the prefixed name, not on the INSERT. */
+  @Test
+  public void sparql_undeclaredPrefixInUpdate_squiggleOnPrefixedName() {
+    assertSquiggle("INSERT { ?s a cim:ACLineSegment }\nWHERE { ?s nope:x ?o }\n", 1, 11, 17);
+  }
+
+  /** The squiggle starts at the prefixed name even when no whitespace precedes it. */
+  @Test
+  public void sparql_undeclaredPrefixAfterBrace_squiggleOnPrefixedName() {
+    assertSquiggle("SELECT * WHERE {\n  {nope:x ?p ?o}\n}\n", 1, 3, 9);
+  }
+
+  /** A line starting with a declared uppercase prefix is not mistaken for the error. */
+  @Test
+  public void sparql_undeclaredPrefixAfterUppercasePrefix_squiggleOnPrefixedName() {
+    assertSquiggle(
+        "PREFIX EX: <urn:ex:>\nSELECT * WHERE {\nEX:a ?p ?o .\n?s nope:x ?o\n}\n", 3, 3, 9);
+  }
+
   // ===========================================================================================
   // Embedded SPARQL squiggle positions (SHACL)
   // ===========================================================================================
+
+  /** Undeclared prefix inside sh:select: squiggle on the prefixed name in the Turtle source. */
+  @Test
+  public void shacl_undeclaredPrefix_squiggleOnPrefixedName() {
+    String turtle =
+        "@prefix sh:  <http://www.w3.org/ns/shacl#> .\n"
+            + "@prefix cim: <http://iec.ch/TC57/CIM100#> .\n"
+            + "@prefix ex:  <http://example.org/shapes#> .\n"
+            + "ex:Shape a sh:NodeShape ;\n"
+            + "    sh:targetClass cim:ACLineSegment ;\n"
+            + "    sh:sparql [\n"
+            + "        sh:select \"\"\"\n"
+            + "            SELECT $this WHERE {\n"
+            + "                {nope:x ?p ?r}\n"
+            + "            }\n"
+            + "        \"\"\" ;\n"
+            + "    ] .\n";
+
+    Diagnostic d = firstEmbeddedSyntaxDiagnostic(turtle);
+
+    assertEquals("squiggle line", 8, d.getRange().getStart().getLine());
+    assertEquals("squiggle start col", 17, d.getRange().getStart().getCharacter());
+    assertEquals("squiggle end col", 23, d.getRange().getEnd().getCharacter());
+  }
 
   /** SELEEECT inside sh:select → squiggle on SELEEECT, not on the sh:select line. */
   @Test
@@ -303,6 +350,14 @@ public class SparqlSquigglePositionTest {
   // Helpers
   // ===========================================================================================
 
+  private void assertSquiggle(String query, int line, int startCol, int endCol) {
+    Diagnostic d = firstSyntaxDiagnostic(query);
+
+    assertEquals("squiggle line", line, d.getRange().getStart().getLine());
+    assertEquals("squiggle start col", startCol, d.getRange().getStart().getCharacter());
+    assertEquals("squiggle end col", endCol, d.getRange().getEnd().getCharacter());
+  }
+
   private Diagnostic firstSyntaxDiagnostic(String query) {
     var result = api.validateSparql(query);
     SparqlValidationAnnotation syntaxAnnotation =
@@ -321,86 +376,12 @@ public class SparqlSquigglePositionTest {
     for (var er : result.embeddedResults()) {
       for (var a : er.result().annotations()) {
         if (a.term() == null) {
-          // Replicate what validateShacl does in the service.
-          // We reach into the private convertEmbeddedAnnotation by going through a
-          // minimal SparqlTextDocumentService-like call if it were possible, but since
-          // it's private we verify the two public inputs: the annotation + turtleText.
-          // For now, assert properties on the annotation itself (line/col in rendered
-          // query) and the correctness of findBadKeywordLine on the rawQuery.
-          //
-          // Full end-to-end squiggle testing for embedded SPARQL is covered by the
-          // shacl_* tests above which call the service indirectly via validateShacl.
-          return buildEmbeddedDiagnosticForTest(a, er.embedded(), turtle);
+          return SparqlTextDocumentService.convertEmbeddedAnnotation(
+              a, "select", er.embedded(), turtle);
         }
       }
     }
     throw new AssertionError("No embedded syntax error found");
-  }
-
-  /**
-   * Replicates the position computation from {@code convertEmbeddedAnnotation} for test use: the
-   * rendered→Turtle mapping is delegated to the shared {@code EmbeddedSourceMapper}, and only the
-   * LSP-specific backward token scan and highlight length are computed here.
-   */
-  private static Diagnostic buildEmbeddedDiagnosticForTest(
-      SparqlValidationAnnotation a, EmbeddedSparql embedded, String turtleText) {
-
-    int[] pos = EmbeddedSourceMapper.toTurtlePosition(a, embedded, turtleText);
-    int turtleLine = pos[0];
-    int col = pos[1];
-
-    // Backward scan
-    String[] srcLines = turtleText.split("\n", -1);
-    if (col > 0 && turtleLine < srcLines.length) {
-      String src = srcLines[turtleLine];
-      int end = Math.min(col, src.length());
-      int start = end;
-      while (start > 0 && !Character.isWhitespace(src.charAt(start - 1))) {
-        start--;
-      }
-      if (start < end) {
-        col = start;
-      }
-    }
-
-    // Token length: scan forward until whitespace or delimiter
-    int endCol = col;
-    if (turtleLine < srcLines.length) {
-      String src = srcLines[turtleLine];
-      int ci = col;
-      if (ci < src.length() && src.charAt(ci) == '<') {
-        int close = src.indexOf('>', ci);
-        endCol = close >= 0 ? close + 1 : ci + 1;
-      } else {
-        int e = ci;
-        while (e < src.length()) {
-          char c = src.charAt(e);
-          if (Character.isWhitespace(c)
-              || c == ';'
-              || c == ','
-              || c == '('
-              || c == ')'
-              || c == '['
-              || c == ']'
-              || c == '{'
-              || c == '}') {
-            break;
-          }
-          e++;
-        }
-        endCol = Math.max(ci + 1, e);
-      }
-    } else {
-      endCol = col + 1;
-    }
-
-    return new org.eclipse.lsp4j.Diagnostic(
-        new org.eclipse.lsp4j.Range(
-            new org.eclipse.lsp4j.Position(turtleLine, col),
-            new org.eclipse.lsp4j.Position(turtleLine, endCol)),
-        a.message(),
-        org.eclipse.lsp4j.DiagnosticSeverity.Error,
-        "cimvocabcheck");
   }
 
   // ===========================================================================================

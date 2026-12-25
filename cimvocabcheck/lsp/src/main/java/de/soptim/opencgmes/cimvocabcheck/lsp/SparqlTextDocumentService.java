@@ -40,6 +40,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -504,9 +505,11 @@ final class SparqlTextDocumentService implements TextDocumentService {
    * {@link SourceLocator} and are reliable.
    *
    * <p>For syntax errors Jena's {@code getLine()}/{@code getColumn()} is unreliable (it can point
-   * to the end of the preceding successfully-parsed token). Two strategies are tried:
+   * to the end of the preceding successfully-parsed token). The position depends on the message:
    *
    * <ul>
+   *   <li><b>Errors in a parsed token</b> (message starts with {@code "Line N, column C:"}, e.g. an
+   *       undeclared prefix): the message position is the start of the token and is used as is.
    *   <li><b>Lexical errors</b> (message starts with {@code "Lexical error at line N, column C"}):
    *       the message position IS reliable — Jena points one character past the bad token, so a
    *       backward scan finds the token start.
@@ -516,7 +519,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
    *       misspelled keyword. Without such a line, the message position is used.
    * </ul>
    *
-   * <p>If neither strategy finds a position, a zero-position fallback is used.
+   * <p>If no position is found, a zero-position fallback is used.
    */
   static Diagnostic convertSparqlAnnotation(SparqlValidationAnnotation a, String text) {
     if (a.term() != null) {
@@ -531,7 +534,11 @@ final class SparqlTextDocumentService implements TextDocumentService {
     int line = 0;
     int col = 0;
 
-    if (a.message() != null && a.message().startsWith("Lexical error")) {
+    Matcher token = TOKEN_POSITION.matcher(Objects.toString(a.message(), ""));
+    if (token.lookingAt()) {
+      line = Integer.parseInt(token.group(1)) - 1;
+      col = Integer.parseInt(token.group(2)) - 1;
+    } else if (a.message() != null && a.message().startsWith("Lexical error")) {
       // Lexical error: message position is reliable. Column is one past the bad token.
       int[] pos = positionFromMessage(a.message(), text);
       if (pos != null) {
@@ -804,6 +811,9 @@ final class SparqlTextDocumentService implements TextDocumentService {
   /** Matches Jena's human-readable SPARQL error position: "at line N, column C". */
   private static final Pattern SPARQL_POSITION = Pattern.compile("line (\\d+), column (\\d+)");
 
+  /** Matches the message prefix Jena uses when it knows the start of the wrong token. */
+  private static final Pattern TOKEN_POSITION = Pattern.compile("Line (\\d+), column (\\d+):");
+
   /**
    * SPARQL / SPARQL-Update keywords that can legitimately appear as the first token on a line. Used
    * to distinguish a valid keyword from a misspelled one when locating parse errors.
@@ -888,7 +898,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
         "cimvocabcheck");
   }
 
-  private static Diagnostic convertEmbeddedAnnotation(
+  static Diagnostic convertEmbeddedAnnotation(
       SparqlValidationAnnotation a, String kind, EmbeddedSparql embedded, String turtleText) {
     String msg = "[embedded " + kind + "] " + a.message();
 
@@ -899,9 +909,11 @@ final class SparqlTextDocumentService implements TextDocumentService {
     int line = pos[0];
     int col = pos[1];
 
-    // Jena's column points to the character AFTER the bad token (e.g. the space that
-    // follows the misspelled keyword). Scan backwards to find the token start.
-    if (a.term() == null) {
+    // Unless the message names the token start, Jena's column points to the character AFTER the
+    // bad token (e.g. the space that follows the misspelled keyword). Scan backwards to find the
+    // token start.
+    if (a.term() == null
+        && !TOKEN_POSITION.matcher(Objects.toString(a.message(), "")).lookingAt()) {
       col = backScanToTokenStart(turtleText, line, col);
     }
 
