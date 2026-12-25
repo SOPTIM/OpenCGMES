@@ -49,8 +49,8 @@ final class QueryKindDetector {
 
   /**
    * Attempts to parse {@code text} as a SPARQL query first, then as a SPARQL Update request. If
-   * both fail, the <em>query</em> parser's error is reported — matching the fallback precedent in
-   * {@code SparqlValidationApi#validateAutoDetectRaw}.
+   * both fail, the error chosen by {@link SparqlQueryAnalyzer#moreRelevantError} is reported, as in
+   * validation.
    */
   static Result detect(String text) {
     SparqlQueryAnalyzer analyzer = new SparqlQueryAnalyzer();
@@ -63,9 +63,9 @@ final class QueryKindDetector {
     }
     try {
       return new AsUpdate(analyzer.parseUpdate(text));
-    } catch (InvalidQueryException ignored) {
-      // Neither parse succeeded — report the query error, per SparqlValidationApi precedent.
-      return new ParseFailure(queryError.getMessage(), queryError.line(), queryError.column());
+    } catch (InvalidQueryException updateError) {
+      InvalidQueryException error = SparqlQueryAnalyzer.moreRelevantError(queryError, updateError);
+      return new ParseFailure(error.getMessage(), error.line(), error.column());
     }
   }
 

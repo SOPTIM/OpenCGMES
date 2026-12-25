@@ -213,6 +213,20 @@ public class SparqlSquigglePositionTest {
     assertEquals("squiggle end col", 7, d.getRange().getEnd().getCharacter());
   }
 
+  /** Missing closing brace in an update: squiggle on WHERE, not on the valid INSERT. */
+  @Test
+  public void sparql_updateMissingBrace_squiggleOnWhere() {
+    String query =
+        "INSERT { GRAPH <urn:g> { ?s a cim:ACLineSegment }\n"
+            + "WHERE { ?s a cim:ACLineSegment }\n";
+
+    Diagnostic d = firstSyntaxDiagnostic(query);
+
+    assertEquals("squiggle line", 1, d.getRange().getStart().getLine());
+    assertEquals("squiggle start col", 0, d.getRange().getStart().getCharacter());
+    assertEquals("squiggle end col", 5, d.getRange().getEnd().getCharacter());
+  }
+
   // ===========================================================================================
   // Embedded SPARQL squiggle positions (SHACL)
   // ===========================================================================================

@@ -83,6 +83,14 @@ public class QueryKindDetectorTest {
   }
 
   @Test
+  public void reportsTheUpdateParserErrorForABrokenUpdate() {
+    var result = QueryKindDetector.detect("INSERT { <urn:s> <urn:p> 1 }");
+    assertTrue(result instanceof QueryKindDetector.ParseFailure);
+    var failure = (QueryKindDetector.ParseFailure) result;
+    assertTrue(failure.message(), failure.message().contains("\"where\""));
+  }
+
+  @Test
   public void reportsParseFailureWithoutPositionForLexicalErrors() {
     // Jena reports some failures (e.g. a lexical error on completely non-SPARQL text) with
     // line/column 0, which SparqlQueryAnalyzer normalizes to null rather than a misleading "0".

@@ -511,10 +511,9 @@ final class SparqlTextDocumentService implements TextDocumentService {
    *       the message position IS reliable — Jena points one character past the bad token, so a
    *       backward scan finds the token start.
    *   <li><b>Parse errors</b> (message starts with {@code "Encountered …"}): Javacc error recovery
-   *       can jump to an earlier valid position (e.g. the first INSERT after a bad CREEATE). We
-   *       ignore the message position and instead scan the query for the first line that begins
+   *       can jump to an earlier valid position. The query is first scanned for a line that begins
    *       with an all-uppercase identifier not in the SPARQL keyword set — that identifier is the
-   *       misspelled keyword.
+   *       misspelled keyword. Without such a line, the message position is used.
    * </ul>
    *
    * <p>If neither strategy finds a position, a zero-position fallback is used.
