@@ -1362,22 +1362,27 @@ public final class ShaclShapeAnalyzer {
   /**
    * Returns the {@code sh:path} property of the shape that holds {@code qualifiedShape} as its
    * {@code sh:qualifiedValueShape}, walking up nested qualified value shapes that have no path, or
-   * {@code null} if the path is not a simple one or there is none.
+   * {@code null} if the path is not a simple one, there is none, or several shapes with different
+   * paths hold it.
    */
   private static Node enclosingPathProperty(Graph g, Node qualifiedShape) {
     var visited = new HashSet<Node>();
     var frontier = new ArrayDeque<Node>();
     frontier.add(qualifiedShape);
     visited.add(qualifiedShape);
+    Node found = null;
     while (!frontier.isEmpty()) {
       var it = g.find(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, frontier.poll());
       try {
         while (it.hasNext()) {
           Node holder = it.next().getSubject();
           if (g.contains(holder, Shacl.PATH, Node.ANY)) {
-            return simplePathProperty(g, holder);
-          }
-          if (visited.add(holder)) {
+            Node prop = simplePathProperty(g, holder);
+            if (prop == null || (found != null && !found.equals(prop))) {
+              return null;
+            }
+            found = prop;
+          } else if (visited.add(holder)) {
             frontier.add(holder);
           }
         }
@@ -1385,7 +1390,7 @@ public final class ShaclShapeAnalyzer {
         closeQuietly(it);
       }
     }
-    return null;
+    return found;
   }
 
   /**

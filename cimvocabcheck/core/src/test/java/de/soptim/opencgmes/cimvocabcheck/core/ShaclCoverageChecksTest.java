@@ -223,6 +223,20 @@ public class ShaclCoverageChecksTest {
     assertFalse(has(r, SparqlValidationCode.INVALID_ENUM_VALUE));
   }
 
+  @Test
+  public void inQualifiedValueShape_heldByShapesWithDifferentPaths_notCheckedAgainstOneRange() {
+    String enumPath = "a sh:PropertyShape ; sh:path cim:WindGeneratingUnit.windGenUnitType ; ";
+    String typePath = "a sh:PropertyShape ; sh:path rdf:type ; ";
+    String qualified = "sh:qualifiedMinCount 1 ; sh:qualifiedValueShape ";
+    var r =
+        shacl(
+            ("ex:A " + enumPath + qualified + "ex:Q1 . ex:B " + typePath + qualified + "ex:Q1 .\n")
+                + ("ex:C " + typePath + qualified + "ex:Q2 . ex:D " + enumPath + qualified)
+                + "ex:Q2 .\n"
+                + "ex:Q1 sh:in ( cim:ACLineSegment ) . ex:Q2 sh:in ( cim:ACLineSegment ) .");
+    assertFalse(has(r, SparqlValidationCode.INVALID_ENUM_VALUE));
+  }
+
   // ---- A9: sh:hasValue --------------------------------------------------------------------
 
   @Test
