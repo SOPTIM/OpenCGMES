@@ -49,6 +49,7 @@ public class SemanticValidationTest {
   private static final String CLASS_AC_LINE = CIM + "ACLineSegment";
   private static final String CLASS_VOLTAGE = CIM + "VoltageLevel";
   private static final String CLASS_SUBSTATION = CIM + "Substation";
+  private static final String CLASS_CONTAINER = CIM + "EquipmentContainer";
 
   private static final String PROP_NAME =
       CIM + "IdentifiedObject.name"; // domain=IdentifiedObject, range=xsd:string
@@ -260,6 +261,56 @@ public class SemanticValidationTest {
                     a.code() == SparqlValidationCode.PROPERTY_NOT_ALLOWED_FOR_CLASS
                         && a.message().contains("chain"));
     assertTrue("expected path-chain error, got: " + r.annotations(), found);
+  }
+
+  @Test
+  public void pathChainToPropertyOfSubclassOfRange() {
+    // An EquipmentContainer at the end of the first property can be a VoltageLevel.
+    var hierarchy = Map.of(CLASS_VOLTAGE, List.of(CLASS_CONTAINER));
+    assertNoErrors(validateContainerChain(hierarchy, Map.of()));
+  }
+
+  @Test
+  public void pathChainWithCommonSubclassOfRangeAndDomain() {
+    var hierarchy = Map.of(CIM + "Bay", List.of(CLASS_CONTAINER, CLASS_VOLTAGE));
+    assertNoErrors(validateContainerChain(hierarchy, Map.of()));
+  }
+
+  @Test
+  public void pathChainWithHierarchyFromProfileOutOfScope() {
+    var hierarchy = Map.of(CLASS_VOLTAGE, List.of(CLASS_CONTAINER));
+    assertNoErrors(validateContainerChain(Map.of(), hierarchy));
+  }
+
+  /**
+   * Validates a chain from range EquipmentContainer to domain VoltageLevel against a profile with
+   * the given class hierarchy; another profile with a hierarchy is loaded, but not in scope.
+   */
+  private static SparqlValidationResult validateContainerChain(
+      Map<String, List<String>> subClassOf, Map<String, List<String>> subClassOfOutOfScope) {
+    RdfsSchemaIndex index =
+        RdfsSchemaIndex.builder()
+            .addProfile(
+                PROFILE,
+                List.of(CLASS_CONTAINER, CLASS_VOLTAGE, CIM + "Bay"),
+                List.of(PROP_EQ_CONTAINER, PROP_NOMINAL_V),
+                Map.of(PROP_NOMINAL_V, List.of(CLASS_VOLTAGE)),
+                Map.of(PROP_EQ_CONTAINER, List.of(CLASS_CONTAINER)),
+                subClassOf)
+            .addProfile(
+                "http://example.org/profile/Other/1.0",
+                subClassOfOutOfScope.keySet(),
+                List.of(),
+                Map.of(),
+                Map.of(),
+                subClassOfOutOfScope)
+            .build();
+    return new SparqlValidationApi(index)
+        .validateSparql(
+            PREAMBLE
+                + "SELECT * WHERE { "
+                + "  ?s cim:Equipment.EquipmentContainer/cim:VoltageLevel.nominalVoltage ?v . }",
+            List.of(VersionIri.of(PROFILE)));
   }
 
   // -- Scope-aware type inference: UNION branches are independent -------------------------

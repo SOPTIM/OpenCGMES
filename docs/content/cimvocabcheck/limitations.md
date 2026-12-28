@@ -49,8 +49,11 @@ silently. `rdfs:subClassOf` traversal is transitive but limited to what the load
 ## Path-chain checks
 
 Forward property-path chains (`ex:p1/ex:p2/ex:p3`) are checked for range–domain compatibility
-between adjacent segments. These operators are **not** checked in chain context (each URI segment is
-still checked for existence):
+between adjacent segments. A property of a subclass is accepted: `cim:PhaseTapChanger.TransformerEnd`
+leads to a `cim:TransformerEnd`, which can be a `cim:PowerTransformerEnd`, so
+`cim:PowerTransformerEnd.x` can follow. The class hierarchy of all loaded profiles counts, also of
+those not in scope, because a profile can use a class without declaring its superclasses. These
+operators are **not** checked in chain context (each URI segment is still checked for existence):
 
 - Inverse paths (`^ex:p`)
 - Alternative paths (`ex:p1 | ex:p2`)
