@@ -733,14 +733,23 @@ public final class SparqlValidationApi {
    * and unions the results. This produces a tight scope that matches the profiles the shapes file
    * was actually written against — without any manual configuration.
    *
-   * <p>Falls back to all registered profiles when no recognisable CIM terms are found (e.g. an
-   * empty graph or a shapes graph whose terms are all unknown), preserving the permissive
-   * all-profiles behavior as a safe default.
+   * <p>File header profiles are always part of the scope, because header terms can occur in shapes
+   * for any profile, also in places this method does not examine, such as {@code sh:in} lists.
+   *
+   * <p>Falls back to all registered profiles when no recognisable CIM terms other than header terms
+   * are found (e.g. an empty graph or a shapes graph whose terms are all unknown), preserving the
+   * permissive all-profiles behavior as a safe default.
    */
   public Collection<VersionIri> inferProfileScope(Graph shapesGraph) {
     Objects.requireNonNull(shapesGraph, "shapesGraph");
-    Collection<VersionIri> deps = getShaclProfileDependencies(shapesGraph);
-    return deps.isEmpty() ? schemaIndex().getAllProfiles() : deps;
+    List<VersionIri> all = schemaIndex().getAllProfiles();
+    List<VersionIri> headers = all.stream().filter(schemaIndex()::isHeaderProfile).toList();
+    var scope = new LinkedHashSet<>(getShaclProfileDependencies(shapesGraph));
+    if (headers.containsAll(scope)) {
+      return all;
+    }
+    scope.addAll(headers);
+    return scope;
   }
 
   /**
