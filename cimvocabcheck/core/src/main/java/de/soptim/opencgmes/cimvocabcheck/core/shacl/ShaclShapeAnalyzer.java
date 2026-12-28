@@ -1091,7 +1091,8 @@ public final class ShaclShapeAnalyzer {
         }
         Node prop = simplePathProperty(g, shape);
         boolean qualified =
-            prop == null && g.contains(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, shape);
+            !g.contains(shape, Shacl.PATH, Node.ANY)
+                && g.contains(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, shape);
         if (qualified) {
           prop = enclosingPathProperty(g, shape);
         }
@@ -1360,8 +1361,8 @@ public final class ShaclShapeAnalyzer {
 
   /**
    * Returns the {@code sh:path} property of the shape that holds {@code qualifiedShape} as its
-   * {@code sh:qualifiedValueShape}, walking up nested qualified value shapes, or {@code null} if
-   * none of them has a simple path.
+   * {@code sh:qualifiedValueShape}, walking up nested qualified value shapes that have no path, or
+   * {@code null} if the path is not a simple one or there is none.
    */
   private static Node enclosingPathProperty(Graph g, Node qualifiedShape) {
     var visited = new HashSet<Node>();
@@ -1373,9 +1374,8 @@ public final class ShaclShapeAnalyzer {
       try {
         while (it.hasNext()) {
           Node holder = it.next().getSubject();
-          Node prop = simplePathProperty(g, holder);
-          if (prop != null) {
-            return prop;
+          if (g.contains(holder, Shacl.PATH, Node.ANY)) {
+            return simplePathProperty(g, holder);
           }
           if (visited.add(holder)) {
             frontier.add(holder);

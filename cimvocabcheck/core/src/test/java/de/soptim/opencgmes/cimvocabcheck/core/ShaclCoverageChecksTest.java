@@ -209,6 +209,20 @@ public class ShaclCoverageChecksTest {
         NodeFactory.createURI("http://example.org/UnitType"), flagged.get(0).locationHint());
   }
 
+  @Test
+  public void inQualifiedValueShape_complexPath_notCheckedAgainstTheEnclosingRange() {
+    String enumPath = "a sh:PropertyShape ; sh:path cim:WindGeneratingUnit.windGenUnitType ; ";
+    String types = "sh:path ( cim:Terminal.ConductingEquipment rdf:type ) ; ";
+    String in = "sh:in ( cim:ACLineSegment ) ";
+    String qualified = "sh:qualifiedMinCount 1 ; sh:qualifiedValueShape ";
+    var r =
+        shacl(
+            ("ex:Own " + enumPath + qualified + "[ " + types + in + "] .\n")
+                + ("ex:Nested " + enumPath + qualified + "[ " + types)
+                + (qualified + "[ " + in + "] ] ."));
+    assertFalse(has(r, SparqlValidationCode.INVALID_ENUM_VALUE));
+  }
+
   // ---- A9: sh:hasValue --------------------------------------------------------------------
 
   @Test
