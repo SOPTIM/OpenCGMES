@@ -53,6 +53,14 @@ public interface SchemaIndex {
   /** Returns every profile registered in this index. */
   List<VersionIri> getAllProfiles();
 
+  /**
+   * Returns whether {@code profile} is a file header profile. It describes the model header (IEC
+   * 61970-552), which can accompany the data of any other profile.
+   */
+  default boolean isHeaderProfile(VersionIri profile) {
+    return false;
+  }
+
   // ---- Semantic lookups ------------------------------------------------------------------
 
   /**

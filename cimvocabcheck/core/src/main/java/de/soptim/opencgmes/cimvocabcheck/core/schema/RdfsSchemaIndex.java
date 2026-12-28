@@ -89,11 +89,13 @@ public final class RdfsSchemaIndex implements SchemaIndex {
       NodeFactory.createURI("http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#multiplicity");
 
   private final Map<VersionIri, ProfileSchema> profiles;
+  private final Set<VersionIri> headerProfiles;
   private final Map<Node, List<VersionIri>> classToProfiles;
   private final Map<Node, List<VersionIri>> propertyToProfiles;
   private final Map<Node, List<VersionIri>> enumMemberToProfiles;
 
-  private RdfsSchemaIndex(Map<VersionIri, ProfileSchema> profiles) {
+  private RdfsSchemaIndex(Map<VersionIri, ProfileSchema> profiles, Set<VersionIri> headerProfiles) {
+    this.headerProfiles = Set.copyOf(headerProfiles);
     // Ordered by IRI, so profile lists in findings do not depend on load order (or, with
     // Map.copyOf, on the JVM run).
     var byIri = new LinkedHashMap<VersionIri, ProfileSchema>();
@@ -189,6 +191,11 @@ public final class RdfsSchemaIndex implements SchemaIndex {
   @Override
   public List<VersionIri> getAllProfiles() {
     return List.copyOf(profiles.keySet());
+  }
+
+  @Override
+  public boolean isHeaderProfile(VersionIri profile) {
+    return headerProfiles.contains(profile);
   }
 
   @Override
@@ -504,8 +511,12 @@ public final class RdfsSchemaIndex implements SchemaIndex {
               ? registry.getHeaderPropertiesAndDatatypes(profile.getCimNamespace())
               : registry.getPropertiesAndDatatypes(profile.getOwlVersionIris());
       for (VersionIri v : versionIrisOf(profile)) {
-        ProfileSchema baseline = indexGraph(v, profile);
-        b.addProfile(enrichWithCimPropertyInfo(v, baseline, infos));
+        ProfileSchema schema = enrichWithCimPropertyInfo(v, indexGraph(v, profile), infos);
+        if (profile.isHeaderProfile()) {
+          b.addHeaderProfile(schema);
+        } else {
+          b.addProfile(schema);
+        }
       }
     }
     return b.build();
@@ -604,6 +615,7 @@ public final class RdfsSchemaIndex implements SchemaIndex {
   /** Builder for adding raw profile graphs. */
   public static final class Builder {
     private final Map<VersionIri, ProfileSchema> profiles = new LinkedHashMap<>();
+    private final Set<VersionIri> headerProfiles = new HashSet<>();
 
     /** Adds a profile indexed from the given RDFS {@code graph}. */
     public Builder addProfile(VersionIri versionIri, Graph graph) {
@@ -675,6 +687,12 @@ public final class RdfsSchemaIndex implements SchemaIndex {
       return this;
     }
 
+    /** Adds an already-indexed file header profile, see {@link SchemaIndex#isHeaderProfile}. */
+    public Builder addHeaderProfile(ProfileSchema schema) {
+      headerProfiles.add(schema.versionIri());
+      return addProfile(schema);
+    }
+
     private static Map<Node, Set<Node>> toNodeMap(Map<String, ? extends Iterable<String>> in) {
       if (in == null) {
         return Map.of();
@@ -692,7 +710,7 @@ public final class RdfsSchemaIndex implements SchemaIndex {
 
     /** Builds the immutable {@link RdfsSchemaIndex}. */
     public RdfsSchemaIndex build() {
-      return new RdfsSchemaIndex(profiles);
+      return new RdfsSchemaIndex(profiles, headerProfiles);
     }
   }
 }
