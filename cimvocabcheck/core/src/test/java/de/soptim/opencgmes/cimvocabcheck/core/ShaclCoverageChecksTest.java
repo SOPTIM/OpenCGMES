@@ -24,6 +24,7 @@ import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfsSchemaIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.ShaclValidationResult;
+import java.util.List;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.riot.Lang;
@@ -168,6 +169,27 @@ public class ShaclCoverageChecksTest {
                 + "  sh:qualifiedValueShape [ sh:in ( <https://example.org/profile/2.0> ) ] ;\n"
                 + "  sh:qualifiedMinCount 1 .");
     assertFalse(has(r, SparqlValidationCode.UNKNOWN_CLASS));
+  }
+
+  @Test
+  public void inQualifiedValueShape_typoInSchemaNamespace_flaggedWithoutKnownRange() {
+    String in =
+        "sh:qualifiedMinCount 1 ; sh:qualifiedValueShape [\n"
+            + "    sh:in ( cim:ACLineSegmnt cim:ACLineSegment <https://example.org/profile/1.0> ) ]"
+            + " .\n";
+    var r =
+        shacl(
+            "ex:Type a sh:PropertyShape ; sh:path rdf:type ; "
+                + in
+                + "ex:ConformsTo a sh:PropertyShape ; sh:path cim:Document.conformsTo ; "
+                + in);
+    var typo = NodeFactory.createURI(CIM + "ACLineSegmnt");
+    assertEquals(
+        List.of(typo, typo),
+        r.shapeAnnotations().stream()
+            .filter(a -> a.code() == SparqlValidationCode.UNKNOWN_CLASS)
+            .map(SparqlValidationAnnotation::term)
+            .toList());
   }
 
   @Test

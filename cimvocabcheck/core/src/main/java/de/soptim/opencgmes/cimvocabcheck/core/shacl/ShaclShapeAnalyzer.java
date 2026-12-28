@@ -44,6 +44,7 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.Triple;
@@ -1068,10 +1069,10 @@ public final class ShaclShapeAnalyzer {
    * Literal members, standard/open/header terms and locally declared terms are left alone;
    * closed-namespace typos are handled by {@link #checkVocabularyTerms}.
    *
-   * <p>A {@code sh:qualifiedValueShape} has no {@code sh:path} of its own; its {@code sh:in} is
-   * checked against the range of the property shape that holds it. Its members are left alone when
-   * that range is unknown or a datatype, because they are then data values, such as the profile
-   * IRIs a {@code dcterms:conformsTo} value may take, not CIM terms.
+   * <p>A {@code sh:qualifiedValueShape} usually has no {@code sh:path} of its own; its {@code
+   * sh:in} is then checked against the range of the property shape that holds it. When that range
+   * is unknown or a datatype, members outside the namespaces of the schema are left alone, because
+   * they are data values, such as the profile IRIs a {@code dcterms:conformsTo} value may take.
    */
   private void checkInLists(
       Graph g,
@@ -1095,16 +1096,16 @@ public final class ShaclShapeAnalyzer {
           prop = enclosingPathProperty(g, shape);
         }
         Set<Node> ranges = prop == null ? Set.of() : schemaIndex.rangesOf(prop, scope);
-        if (qualified
-            && (ranges.isEmpty()
-                || ranges.stream().allMatch(r -> r.isURI() && isDatatypeRange(r.getURI())))) {
-          continue;
-        }
+        boolean dataValues =
+            qualified && ranges.stream().allMatch(r -> r.isURI() && isDatatypeRange(r.getURI()));
         Set<Node> enumMembers = schemaIndex.enumMembersIfAllEnumerated(ranges, scope);
         Node hint = resolveHintNode(g, shape);
         var members = new ArrayList<Node>();
         walkList(g, t.getObject(), members::add);
         for (Node m : members) {
+          if (dataValues && m.isURI() && !isInSchemaNamespace(m)) {
+            continue;
+          }
           checkInMember(m, enumMembers, ranges, scope, localDefs, hint, out);
         }
       }
@@ -1438,6 +1439,20 @@ public final class ShaclShapeAnalyzer {
       }
     }
     return null;
+  }
+
+  /** Whether the schema declares a term in the namespace of the URI {@code m}. */
+  private boolean isInSchemaNamespace(Node m) {
+    String namespace = namespaceOf(m);
+    return Stream.of(
+            schemaIndex.allClasses(), schemaIndex.allProperties(), schemaIndex.allEnumMembers())
+        .flatMap(Set::stream)
+        .anyMatch(term -> term.isURI() && namespaceOf(term).equals(namespace));
+  }
+
+  private static String namespaceOf(Node uri) {
+    String iri = uri.getURI();
+    return iri.substring(0, Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/')) + 1);
   }
 
   /** Whether {@code m} exists as a class, property or enumeration member in the CIM schema. */
