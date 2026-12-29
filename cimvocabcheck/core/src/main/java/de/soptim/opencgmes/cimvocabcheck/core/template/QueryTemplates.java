@@ -254,8 +254,8 @@ public final class QueryTemplates {
   }
 
   /**
-   * The end of the comment, string literal or IRI starting at {@code i}, or {@code i} when none
-   * starts there.
+   * The end of the comment, string literal, IRI or escaped character ({@code ex:\#_1}) starting at
+   * {@code i}, or {@code i} when none starts there.
    */
   private static int skipLiteral(String s, int i) {
     char c = s.charAt(i);
@@ -268,6 +268,9 @@ public final class QueryTemplates {
     if (c == '<') {
       int end = iriEnd(s, i);
       return end < 0 ? i : end;
+    }
+    if (c == '\\') {
+      return Math.min(i + 2, s.length());
     }
     return i;
   }
@@ -306,6 +309,9 @@ public final class QueryTemplates {
       char c = s.charAt(j);
       if (c == '>') {
         return j + 1;
+      }
+      if (c == '\\' && (s.startsWith("u", j + 1) || s.startsWith("U", j + 1))) {
+        continue;
       }
       if (c <= ' ' || c == '<' || c == '"' || c == '{' || c == '}' || c == '|' || c == '^'
           || c == '`' || c == '\\') {

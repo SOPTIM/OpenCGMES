@@ -101,6 +101,23 @@ public class QueryTemplatesTest {
   }
 
   @Test
+  public void parametersRenameVariablesAfterEscapedCharacters() throws IOException {
+    write(
+        "t.sparql",
+        "ex:\\#_1 cim:p ?subject .\n"
+            + "ex:o\\'b cim:p ?subject .\n"
+            + "ex:is\\?subject cim:p ?subject .\n"
+            + "<http://example.org/m#\\u00E4> cim:p ?subject .");
+
+    assertEquals(
+        "ex:\\#_1 cim:p ?m .\n"
+            + "ex:o\\'b cim:p ?m .\n"
+            + "ex:is\\?subject cim:p ?m .\n"
+            + "<http://example.org/m#\\u00E4> cim:p ?m .",
+        templates().expand("{{include:t.sparql|?subject=?m}}").text());
+  }
+
+  @Test
   public void parametersAreSubstitutedSimultaneously() throws IOException {
     write("t.sparql", "?a cim:p ?b .");
 
