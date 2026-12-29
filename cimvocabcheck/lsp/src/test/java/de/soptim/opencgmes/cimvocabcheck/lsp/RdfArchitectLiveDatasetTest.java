@@ -897,6 +897,60 @@ public class RdfArchitectLiveDatasetTest {
     }
   }
 
+  /**
+   * A config that names RDFArchitect is configured, so when it yields no schema the user is told
+   * why, and not to add {@code "schemas"}: with no window connected, before the first import
+   * created the workspace, with an empty workspace, and with an instance that does not answer.
+   */
+  @Test(timeout = 60_000)
+  public void aConfigNamingRdfArchitectIsNotReportedAsUnconfigured() throws Exception {
+    assertSaysWhy(
+        "no RDFArchitect session is connected", messagesOfLoad(rdfArchitectConfig(), false));
+    absent = true;
+    assertSaysWhy("has no workspace", messagesOfLoad(rdfArchitectConfig(), true));
+    absent = false;
+    empty = true;
+    assertSaysWhy("validating SPARQL syntax only", messagesOfLoad(rdfArchitectConfig(), true));
+    down = true;
+    assertSaysWhy(
+        "could not load the schema from RDFArchitect", messagesOfLoad(rdfArchitectConfig(), true));
+
+    List<String> unconfigured = messagesOfLoad("{ \"cimvocabcheck\": {} }", false);
+    assertTrue(unconfigured.toString(), reportsUnconfigured(unconfigured));
+  }
+
+  private static void assertSaysWhy(String reason, List<String> messages) {
+    assertTrue(messages.toString(), messages.stream().anyMatch(m -> m.contains(reason)));
+    assertFalse(messages.toString(), reportsUnconfigured(messages));
+  }
+
+  private static boolean reportsUnconfigured(List<String> messages) {
+    return messages.stream().anyMatch(m -> m.contains("no schema configured"));
+  }
+
+  /** What the user is told while a workspace with {@code config} at its root loads. */
+  private List<String> messagesOfLoad(String config, boolean connect) throws Exception {
+    Path workspace = java.nio.file.Files.createTempDirectory("rdfa-messages");
+    java.nio.file.Files.writeString(workspace.resolve("opencgmes.jsonc"), config);
+    SchemaManager manager = new SchemaManager();
+    List<String> messages = new CopyOnWriteArrayList<>();
+    try {
+      // Once for connecting, once when the load has finished.
+      var loaded = new java.util.concurrent.CountDownLatch(connect ? 2 : 1);
+      manager.addOnLoadedCallback(loaded::countDown);
+      if (connect) {
+        manager.connectRdfArchitect(baseUrl(), SESSION);
+      }
+      manager.setClient(recordingClient(messages));
+      manager.loadAsync(workspace);
+      assertTrue(loaded.await(10, java.util.concurrent.TimeUnit.SECONDS));
+    } finally {
+      manager.shutdown();
+      deleteTree(workspace);
+    }
+    return messages;
+  }
+
   private static String rdfArchitectConfig() {
     return "{ \"cimvocabcheck\": { \"rdfArchitect\": \"" + WORKSPACE + "\" } }";
   }

@@ -1427,7 +1427,8 @@ final class SchemaManager {
         return;
       }
 
-      if (primary.api() == null) {
+      // Without a schema from RDFArchitect, the load has already said why.
+      if (primary.api() == null && !fromRdfArchitect) {
         LOG.info(
             "No schema configured under {} — syntax-only unless a # [endpoint=...] is used", root);
         notify(
@@ -1435,7 +1436,7 @@ final class SchemaManager {
             "CIMVocabCheck: no schema configured — checking SPARQL/SHACL syntax only. Add"
                 + " \"schemas\" to opencgmes.jsonc, or a \"# [endpoint=...]\" directive, for"
                 + " schema-based validation.");
-      } else {
+      } else if (primary.api() != null) {
         LOG.info(
             "Schema loaded successfully from {} (strictness: {})",
             configFile.get(),
