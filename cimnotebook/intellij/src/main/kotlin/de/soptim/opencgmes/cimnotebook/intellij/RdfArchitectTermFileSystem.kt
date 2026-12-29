@@ -49,12 +49,15 @@ class RdfArchitectTermFileSystem : DeprecatedVirtualFileSystem() {
         // Nothing to refresh: a link's placeholder never changes.
     }
 
-    /** What the placeholder reads as where the IDE shows a target without navigating to it. */
+    /**
+     * What the placeholder reads as where the IDE shows a target without navigating to it. Named after the
+     * profile, which is all that tells the entries of a "Choose Declaration" popup apart.
+     */
     private class TermLinkFile(
         private val fileSystem: VirtualFileSystem,
         private val linkPath: String,
     ) : LightVirtualFile(
-            linkPath.substringAfterLast('/'),
+            profileOf(linkPath),
             PlainTextFileType.INSTANCE,
             "${linkPath.substringAfterLast('/')} (${profileOf(linkPath)}) — opens in RDFArchitect.\n",
         ) {

@@ -130,9 +130,10 @@ class RdfArchitectLinkTest {
     }
 
     /** A link path as LSP4IJ hands it to the file system: authority, payload, profile, name. */
-    private fun linkPath(directive: String) =
-        "term/" + Base64.getUrlEncoder().withoutPadding().encodeToString(directive.toByteArray()) +
-            "/CoreEquipment-EU/T"
+    private fun linkPath(
+        directive: String,
+        profile: String = "CoreEquipment-EU",
+    ) = "term/" + Base64.getUrlEncoder().withoutPadding().encodeToString(directive.toByteArray()) + "/$profile/T"
 
     @Test
     fun `a term link is read as the language server encodes it`() {
@@ -163,6 +164,18 @@ class RdfArchitectLinkTest {
         assertNull(RdfArchitectDefinitionOpener.fieldsOfLink(linkPath("base=http%3A%2F%2Fhost")))
         assertNull(RdfArchitectDefinitionOpener.fieldsOfLink("term/not base64!/EQ/T"))
         assertNull(RdfArchitectDefinitionOpener.fieldsOfLink(""))
+    }
+
+    @Test
+    fun `the declarations of a term in several profiles are told apart by the profile`() {
+        // LSP4IJ lists each as the first word of the file's text and, in brackets, the file's name.
+        val files = RdfArchitectTermFileSystem()
+        val paths =
+            listOf("CoreEquipment-EU-3.0", "Operation-EU-3.0").map { linkPath("class=urn%3Ax%23T schema=$it", it) }
+        val declarations = paths.map { files.findFileByPath(it)!! }
+        assertEquals(listOf("CoreEquipment-EU-3.0", "Operation-EU-3.0"), declarations.map { it.name })
+        // The path, which the opener reads the term and its schema from, stays the link's.
+        assertEquals(paths, declarations.map { it.path })
     }
 
     @Test
