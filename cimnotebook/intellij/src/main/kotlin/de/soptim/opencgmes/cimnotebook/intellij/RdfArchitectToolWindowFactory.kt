@@ -266,7 +266,7 @@ class RdfArchitectPanel(
     /** (Re)builds the content if the configured URL changed since the last refresh. */
     fun refresh() {
         val url = RdfArchitectToolWindowFactory.configuredUrl()
-        if (url == shownUrl && (url == null || browser != null)) {
+        if (url == shownUrl && componentCount > 0) {
             return
         }
         shownUrl = url
