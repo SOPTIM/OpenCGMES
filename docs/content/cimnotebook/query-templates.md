@@ -134,7 +134,8 @@ The validator checks the expanded query and reports every finding where you wrot
   include.
 - A directive that cannot be expanded is a `TEMPLATE_ERROR`: a template file that does not exist,
   a graph placeholder without a mapping, an include cycle, a malformed parameter, or templates
-  nested more than 32 levels deep.
+  that are nested more than 32 levels deep or expand to too much text (10,000 includes or about
+  5 million characters).
 
 Hover, completion and go-to-definition resolve the prefixes the included templates declare, so a
 query whose `PREFIX`es come from `{{include:templates/Namespaces.sparql}}` still gets them.

@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -67,6 +68,15 @@ public final class QueryTemplates {
 
   /** Includes nested deeper than this are reported instead of expanded. */
   static final int MAX_DEPTH = 32;
+
+  /**
+   * Includes beyond this number are reported instead of expanded: templates that include others
+   * twice double the work with every level.
+   */
+  static final int MAX_INCLUDES = 10_000;
+
+  /** Longest template file, and longest text to which another template is added. */
+  static final int MAX_LENGTH = 5_000_000;
 
   /** Namespace of the IRI an unmapped {@code {{graph:...}}} placeholder expands to. */
   static final String UNMAPPED_GRAPH = "urn:cimvocabcheck:unmapped-graph:";
@@ -367,6 +377,8 @@ public final class QueryTemplates {
 
     private final ExpansionBuilder out = new ExpansionBuilder();
     private final List<TemplateProblem> problems = new ArrayList<>();
+    private int includes;
+    private boolean tooLarge;
 
     /**
      * Expands {@code src} into the output.
@@ -450,6 +462,14 @@ public final class QueryTemplates {
         Frame frame,
         Map<String, String> env,
         List<TemplateFile> chain) {
+      includes++;
+      if (includes > MAX_INCLUDES || out.length() > MAX_LENGTH) {
+        if (!tooLarge) {
+          problem(frame, start, end, "The templates expand to too much text");
+        }
+        tooLarge = true;
+        return;
+      }
       String[] parts = body.split("\\|", -1);
       String path = parts[0].trim();
       Map<String, String> params = new LinkedHashMap<>();
@@ -527,6 +547,12 @@ public final class QueryTemplates {
         return null;
       }
       try {
+        BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+        if (!attributes.isRegularFile() || attributes.size() > MAX_LENGTH) {
+          String reason = attributes.isRegularFile() ? "the file is too large" : "not a file";
+          problem(frame, start, end, "Cannot read template '" + path + "': " + reason);
+          return null;
+        }
         String content = normalizeTemplate(Files.readString(file, StandardCharsets.UTF_8));
         return new TemplateFile(path, file, content, new LineIndex(content));
       } catch (NoSuchFileException e) {

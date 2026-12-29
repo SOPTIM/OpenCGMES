@@ -84,6 +84,10 @@ final class ExpansionBuilder {
     return text.toString();
   }
 
+  int length() {
+    return text.length();
+  }
+
   List<Segment> segments() {
     return List.copyOf(segments);
   }

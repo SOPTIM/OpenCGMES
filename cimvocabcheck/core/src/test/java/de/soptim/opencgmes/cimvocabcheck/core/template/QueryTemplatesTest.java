@@ -238,6 +238,32 @@ public class QueryTemplatesTest {
     assertTrue(problem.message(), problem.message().endsWith("(in b.sparql, line 1)"));
   }
 
+  @Test(timeout = 20_000)
+  public void templatesThatDoubleWithEveryLevelAreAProblem() throws IOException {
+    for (int i = 0; i < 30; i++) {
+      String next = "{{include:t" + (i + 1) + ".sparql}}";
+      write("t" + i + ".sparql", next + next);
+    }
+    write("t30.sparql", "?s ?p ?o .");
+
+    TemplateExpansion expansion = templates().expand("ASK { {{include:t0.sparql}} }");
+
+    assertEquals(1, expansion.problems().size());
+    assertTrue(expansion.problems().get(0).message().contains("too much text"));
+  }
+
+  @Test
+  public void aTemplateThatIsNoFileOrTooLargeIsAProblem() throws IOException {
+    write("templates/large.sparql", " ".repeat(QueryTemplates.MAX_LENGTH + 1));
+
+    TemplateExpansion expansion =
+        templates().expand("{{include:templates}} {{include:templates/large.sparql}}");
+
+    assertEquals(2, expansion.problems().size());
+    assertTrue(expansion.problems().get(0).message().endsWith("not a file"));
+    assertTrue(expansion.problems().get(1).message().endsWith("too large"));
+  }
+
   @Test
   public void malformedParameterIsAProblem() throws IOException {
     write("t.sparql", "?s ?p ?o .");
