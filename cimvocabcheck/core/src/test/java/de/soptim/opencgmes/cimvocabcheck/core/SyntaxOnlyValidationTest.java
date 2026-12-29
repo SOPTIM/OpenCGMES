@@ -54,6 +54,52 @@ public class SyntaxOnlyValidationTest {
   }
 
   @Test
+  public void brokenUpdateReportsTheUpdateParserError() {
+    var result =
+        SparqlValidationApi.checkSyntaxOnly(
+            "INSERT { GRAPH <http://ex/g> { <http://ex/a> <http://ex/p> 1 } }");
+    assertEquals(1, result.annotations().size());
+    var annotation = result.annotations().get(0);
+    assertEquals(SparqlValidationCode.SYNTAX_ERROR, annotation.code());
+    assertTrue(annotation.message(), annotation.message().contains("\"where\""));
+    assertEquals(Integer.valueOf(1), annotation.line());
+  }
+
+  @Test
+  public void updateErrorWithoutPositionIsReported() {
+    var result =
+        SparqlValidationApi.checkSyntaxOnly("INSERT { ?s ?p ?o } WHERE { ?s ?p ?o BIND(1 AS ?o) }");
+    assertEquals(1, result.annotations().size());
+    var annotation = result.annotations().get(0);
+    assertTrue(annotation.message(), annotation.message().contains("already in-scope"));
+  }
+
+  @Test
+  public void brokenQueryReportsTheQueryParserError() {
+    var result = SparqlValidationApi.checkSyntaxOnly("SELECT * WHERE { ?s ?p ?o ");
+    assertEquals(1, result.annotations().size());
+    var annotation = result.annotations().get(0);
+    assertFalse(annotation.message(), annotation.message().contains("\"select\""));
+  }
+
+  @Test
+  public void positionInsideARejectedLiteralOfAnUpdateIsIgnored() {
+    assertRejectedLiteralIsReported("INSERT DATA { <urn:s> \"at line 1, column 1.\" <urn:o> }");
+  }
+
+  @Test
+  public void positionInsideARejectedLiteralOfAQueryIsIgnored() {
+    assertRejectedLiteralIsReported("SELECT * {\n  ?s \"at line 1, column 1.\" ?o\n}");
+  }
+
+  private static void assertRejectedLiteralIsReported(String text) {
+    var result = SparqlValidationApi.checkSyntaxOnly(text);
+    assertEquals(1, result.annotations().size());
+    String message = result.annotations().get(0).message();
+    assertTrue(message, message.startsWith("Encountered \" <STRING_LITERAL2>"));
+  }
+
+  @Test
   public void aQueryNestedTooDeeplyForTheParserIsASyntaxErrorNotACrash() {
     int depth = 50_000;
     String query =

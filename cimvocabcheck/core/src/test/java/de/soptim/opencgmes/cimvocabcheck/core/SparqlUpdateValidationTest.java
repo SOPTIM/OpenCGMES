@@ -290,6 +290,31 @@ public class SparqlUpdateValidationTest {
     assertNull("no query plan on syntax error", r.queryPlan());
   }
 
+  @Test
+  public void syntaxError_insertWithoutWhere_reportsMissingWhere() {
+    var r = api.validateSparql("INSERT { GRAPH <urn:g> { <urn:a> a cim:ACLineSegment } }");
+    SparqlValidationAnnotation a = expectSingle(r, SparqlValidationCode.SYNTAX_ERROR);
+    assertTrue(a.message(), a.message().contains("\"where\""));
+    assertEquals(Integer.valueOf(1), a.line());
+  }
+
+  @Test
+  public void syntaxError_undeclaredPrefixInUpdate_reportsPrefixAndLine() {
+    var r = api.validateSparql("INSERT { ?s a cim:ACLineSegment }\nWHERE { ?s nope:x ?o }");
+    SparqlValidationAnnotation a = expectSingle(r, SparqlValidationCode.SYNTAX_ERROR);
+    assertTrue(a.message(), a.message().contains("nope:x"));
+    assertEquals(Integer.valueOf(2), a.line());
+  }
+
+  @Test
+  public void syntaxError_misspelledLaterOperation_reportsThatOperation() {
+    var r =
+        api.validateSparql(
+            "INSERT DATA {\n  <urn:a> a cim:ACLineSegment\n};\nCREEATE GRAPH <urn:g>");
+    SparqlValidationAnnotation a = expectSingle(r, SparqlValidationCode.SYNTAX_ERROR);
+    assertTrue(a.message(), a.message().contains("CREEATE"));
+  }
+
   // ---- Auto-detection: SELECT still works ------------------------------------------------
 
   @Test

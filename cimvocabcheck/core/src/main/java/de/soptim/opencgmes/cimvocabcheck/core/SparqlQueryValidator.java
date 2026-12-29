@@ -46,6 +46,7 @@ import org.apache.jena.graph.Triple;
 import org.apache.jena.query.Query;
 import org.apache.jena.shared.PrefixMapping;
 import org.apache.jena.sys.JenaSystem;
+import org.apache.jena.update.UpdateRequest;
 import org.apache.jena.vocabulary.RDF;
 
 /**
@@ -116,7 +117,7 @@ public final class SparqlQueryValidator {
       Query parsed = analyzer.parse(query);
       return validate(parsed, query, scope, subjectTypeHints);
     } catch (InvalidQueryException e) {
-      return new SparqlValidationResult(query, null, List.of(syntaxAnnotation(e)));
+      return syntaxErrorResult(query, e);
     }
   }
 
@@ -198,24 +199,37 @@ public final class SparqlQueryValidator {
     Objects.requireNonNull(updateText, "updateText");
     Objects.requireNonNull(scope, "scope");
     try {
-      SparqlUpdateAnalysis a = analyzer.analyzeUpdate(updateText);
-      var refs =
-          new AnalysisRefs(
-              a.graphs(),
-              a.classes(),
-              a.properties(),
-              a.triples(),
-              a.pathChains(),
-              a.constants(),
-              a.expressionVariables(),
-              a.dynamicPredicate(),
-              a.dynamicClass());
-      List<SparqlValidationAnnotation> ann =
-          validateReferences(refs, scope, a.updateRequest().getPrefixMapping(), updateText);
-      return new SparqlValidationResult(updateText, null, ann);
+      return validateUpdate(analyzer.parseUpdate(updateText), updateText, scope);
     } catch (InvalidQueryException e) {
-      return new SparqlValidationResult(updateText, null, List.of(syntaxAnnotation(e)));
+      return syntaxErrorResult(updateText, e);
     }
+  }
+
+  /**
+   * Validates an already-parsed update request without re-parsing it. {@code originalText} is the
+   * source string the request was parsed from; it is used only for diagnostic line/column
+   * resolution.
+   */
+  public SparqlValidationResult validateUpdate(
+      UpdateRequest update, String originalText, ValidationScope scope) {
+    Objects.requireNonNull(update, "update");
+    Objects.requireNonNull(originalText, "originalText");
+    Objects.requireNonNull(scope, "scope");
+    SparqlUpdateAnalysis a = analyzer.analyzeUpdate(update);
+    var refs =
+        new AnalysisRefs(
+            a.graphs(),
+            a.classes(),
+            a.properties(),
+            a.triples(),
+            a.pathChains(),
+            a.constants(),
+            a.expressionVariables(),
+            a.dynamicPredicate(),
+            a.dynamicClass());
+    List<SparqlValidationAnnotation> ann =
+        validateReferences(refs, scope, a.updateRequest().getPrefixMapping(), originalText);
+    return new SparqlValidationResult(originalText, null, ann);
   }
 
   /** Returns the underlying analysis; throws if the query is unparseable. */
@@ -699,16 +713,19 @@ public final class SparqlQueryValidator {
     return Collections.unmodifiableList(out);
   }
 
-  private static SparqlValidationAnnotation syntaxAnnotation(InvalidQueryException e) {
-    return new SparqlValidationAnnotation(
-        SparqlValidationSeverity.ERROR,
-        e.line(),
-        e.column(),
-        e.getMessage(),
-        SparqlValidationCode.SYNTAX_ERROR,
-        null,
-        List.of(),
-        List.of(),
-        null);
+  /** Returns a result for {@code text} whose only annotation is the syntax error {@code e}. */
+  static SparqlValidationResult syntaxErrorResult(String text, InvalidQueryException e) {
+    var annotation =
+        new SparqlValidationAnnotation(
+            SparqlValidationSeverity.ERROR,
+            e.line(),
+            e.column(),
+            e.getMessage(),
+            SparqlValidationCode.SYNTAX_ERROR,
+            null,
+            List.of(),
+            List.of(),
+            null);
+    return new SparqlValidationResult(text, null, List.of(annotation));
   }
 }
