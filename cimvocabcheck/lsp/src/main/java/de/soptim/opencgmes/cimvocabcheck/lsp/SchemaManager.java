@@ -170,6 +170,12 @@ final class SchemaManager {
   private final Map<String, Long> failedEndpoints = new ConcurrentHashMap<>();
 
   /**
+   * The workspace each snapshot read so far loads as, for snapshot links that do not name it. A
+   * snapshot is immutable, so an entry never goes stale.
+   */
+  private final Map<RdfArchitectSource, String> snapshotWorkspaces = new ConcurrentHashMap<>();
+
+  /**
    * Remote sources whose async load is in progress, so keystrokes don't resubmit it — mapped to the
    * {@link #rdfArchitectGeneration} the load was started in, so that a load of a previous
    * RDFArchitect connection cannot release the claim of one started since (see {@link #claim}).
@@ -762,8 +768,7 @@ final class SchemaManager {
       RdfArchitectSource source =
           RdfArchitectSource.parse(url, connection == null ? null : connection.url());
       String stamp = liveStampOf(source, connection);
-      EndpointSchema es =
-          RdfArchitectSchemaLoader.load(source, REMOTE_TIMEOUT, sessionFor(source, connection));
+      EndpointSchema es = fetchRdfArchitect(source, connection);
       if (!es.hasSchema()) {
         // Unlike a failed read, this is an answer: the workspace holds no schema any more.
         if (ifCurrent(
@@ -961,7 +966,7 @@ final class SchemaManager {
    * @param ref the reference as written, in the directive or the config
    * @param source the instance and workspace it resolves to, or {@code null} when it cannot be
    *     resolved here — a bare workspace name with no window connected names an instance only the
-   *     editor knows about
+   *     editor knows about. For a snapshot link, its workspace is known once the snapshot was read
    */
   record RdfArchitectRef(String ref, RdfArchitectSource source) {}
 
@@ -998,7 +1003,14 @@ final class SchemaManager {
     RdfArchitectConnection connection = rdfArchitect.get();
     try {
       String base = connection == null ? null : connection.url();
-      return Optional.of(new RdfArchitectRef(ref, RdfArchitectSource.parse(ref, base)));
+      RdfArchitectSource source = RdfArchitectSource.parse(ref, base);
+      String loadedAs = snapshotWorkspaces.get(source);
+      return Optional.of(
+          new RdfArchitectRef(
+              ref,
+              loadedAs == null
+                  ? source
+                  : new RdfArchitectSource(source.baseUrl(), loadedAs, source.snapshot())));
     } catch (IllegalArgumentException e) {
       // A bare workspace name with no window connected: which instance holds it is the editor's to
       // say, not ours.
@@ -1106,6 +1118,17 @@ final class SchemaManager {
       LOG.debug("Could not read the change stamp of {}: {}", source.describe(), e.getMessage());
       return null;
     }
+  }
+
+  /** Reads {@code source}, and remembers which workspace a snapshot link turned out to name. */
+  private EndpointSchema fetchRdfArchitect(
+      RdfArchitectSource source, RdfArchitectConnection connection) {
+    EndpointSchema es =
+        RdfArchitectSchemaLoader.load(source, REMOTE_TIMEOUT, sessionFor(source, connection));
+    if (source.workspace() == null) {
+      snapshotWorkspaces.put(source, es.workspace());
+    }
+    return es;
   }
 
   /**
@@ -1572,7 +1595,7 @@ final class SchemaManager {
       boolean quietLoad,
       long generation) {
     try {
-      return RdfArchitectSchemaLoader.load(source, REMOTE_TIMEOUT, sessionFor(source, connection));
+      return fetchRdfArchitect(source, connection);
     } catch (RuntimeException e) {
       // An instance that is momentarily unreachable must not take the rest of the config down
       // with it, and must not stay down once it comes back — see retryRdfArchitectIfDue.

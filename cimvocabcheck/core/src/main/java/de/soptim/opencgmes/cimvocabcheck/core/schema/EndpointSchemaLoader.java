@@ -124,6 +124,6 @@ public final class EndpointSchemaLoader {
         detected.unmatched().size(),
         schemaGraphNames.size());
     return new EndpointSchema(
-        index, scope, schemaGraphNames, profileGraphs, detected.unmatched(), null, null);
+        index, scope, schemaGraphNames, profileGraphs, detected.unmatched(), null, null, null);
   }
 }

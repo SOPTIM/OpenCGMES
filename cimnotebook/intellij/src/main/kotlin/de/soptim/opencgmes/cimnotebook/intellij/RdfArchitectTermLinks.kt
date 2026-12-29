@@ -72,8 +72,8 @@ class RdfArchitectTermLinks(
      *
      * @param baseUrl null when the config names a workspace without saying which instance holds it —
      *   the tool window's configured URL answers that
-     * @param workspace the workspace to open terms in, or null when the schema is read from a
-     *   snapshot link, which names none
+     * @param workspace the workspace to open terms in, or null for a snapshot link that names none,
+     *   until the server has read the snapshot
      * @param snapshot the snapshot the schema is read from, to load before opening a term, or null
      *   for a live workspace
      */

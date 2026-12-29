@@ -106,8 +106,9 @@ public final class RdfArchitectSchemaLoader {
     Objects.requireNonNull(source, "source");
     Objects.requireNonNull(timeout, "timeout");
     Dataset local = DatasetFactory.createTxnMem();
+    String workspace;
     try (Client client = clientFor(source, timeout, sessionId)) {
-      String workspace = resolveWorkspace(client, source);
+      workspace = resolveWorkspace(client, source);
       List<String> schemas = client.listSchemas(workspace);
       LOG.info("RDFArchitect workspace {} holds {} schema(s)", workspace, schemas.size());
 
@@ -119,7 +120,7 @@ public final class RdfArchitectSchemaLoader {
       }
     }
     try (SparqlGraphSource graphSource = new DatasetSparqlGraphSource(local)) {
-      return EndpointSchemaLoader.load(graphSource);
+      return EndpointSchemaLoader.load(graphSource).readFrom(workspace);
     } catch (Exception e) {
       if (e instanceof RuntimeException re) {
         throw re;

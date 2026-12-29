@@ -254,7 +254,7 @@ public class RdfArchitectTermsCommandTest {
     Map<String, Object> result = run(uri);
 
     assertEquals("ffPKWuq2hw8WKBRn5VwEOA", result.get("snapshot"));
-    assertNull("a snapshot link names no workspace", result.get("workspace"));
+    assertNull("a snapshot link names no workspace before it is read", result.get("workspace"));
   }
 
   @Test

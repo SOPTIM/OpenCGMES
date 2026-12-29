@@ -52,6 +52,9 @@ import org.apache.jena.graph.Node;
  *     is non-empty, the reason none of them resolved to a CIM profile; {@code null} otherwise
  * @param unresolvedCode the {@link SchemaLoadCode} classifying {@link #unresolvedReason()}, or
  *     {@code null} when there is no unresolved reason
+ * @param workspace the RDFArchitect workspace the schema was read from, or {@code null} when it
+ *     came from a SPARQL endpoint. For a snapshot it is the name RDFArchitect loaded it as, which a
+ *     snapshot link does not say
  */
 public record EndpointSchema(
     RdfsSchemaIndex index,
@@ -60,7 +63,8 @@ public record EndpointSchema(
     Map<VersionIri, String> profileGraphs,
     List<Node> unmatchedGraphs,
     String unresolvedReason,
-    SchemaLoadCode unresolvedCode) {
+    SchemaLoadCode unresolvedCode,
+    String workspace) {
 
   /** Canonical constructor; defensively copies the scope map and graph lists. */
   public EndpointSchema {
@@ -68,6 +72,19 @@ public record EndpointSchema(
     schemaGraphNames = List.copyOf(schemaGraphNames);
     profileGraphs = Map.copyOf(profileGraphs);
     unmatchedGraphs = List.copyOf(unmatchedGraphs);
+  }
+
+  /** This schema, as read from the RDFArchitect workspace {@code name}. */
+  EndpointSchema readFrom(String name) {
+    return new EndpointSchema(
+        index,
+        namedGraphScope,
+        schemaGraphNames,
+        profileGraphs,
+        unmatchedGraphs,
+        unresolvedReason,
+        unresolvedCode,
+        name);
   }
 
   /** The schema graph declaring {@code profile}, or {@code null} when it is not known. */
@@ -96,7 +113,8 @@ public record EndpointSchema(
    */
   public static EndpointSchema noSchema(
       List<String> schemaGraphNames, String reason, SchemaLoadCode code) {
-    return new EndpointSchema(null, Map.of(), schemaGraphNames, Map.of(), List.of(), reason, code);
+    return new EndpointSchema(
+        null, Map.of(), schemaGraphNames, Map.of(), List.of(), reason, code, null);
   }
 
   /** An {@link EndpointSchema} carrying no schema, with no specific reason recorded. */

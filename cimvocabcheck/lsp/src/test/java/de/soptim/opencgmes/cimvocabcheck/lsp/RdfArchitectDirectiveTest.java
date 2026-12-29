@@ -28,10 +28,17 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Optional;
 import org.apache.jena.graph.NodeFactory;
+import org.eclipse.lsp4j.DefinitionParams;
+import org.eclipse.lsp4j.DidOpenTextDocumentParams;
+import org.eclipse.lsp4j.Position;
+import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.eclipse.lsp4j.TextDocumentItem;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -119,16 +126,8 @@ public class RdfArchitectDirectiveTest {
   public void loadsTheSchemaFromTheInstance() throws Exception {
     SchemaManager manager = new SchemaManager();
     try {
-      String source = RdfArchitectDirective.SCHEME + link();
-
-      // The load is asynchronous: empty until the fetch lands, then cached.
-      Optional<ResolvedSchema> resolved = Optional.empty();
-      for (int i = 0; i < 100 && resolved.isEmpty(); i++) {
-        resolved = manager.resolveSchema(source, null);
-        if (resolved.isEmpty()) {
-          Thread.sleep(50);
-        }
-      }
+      Optional<ResolvedSchema> resolved =
+          awaitSchema(manager, RdfArchitectDirective.SCHEME + link());
 
       assertTrue("the schema must load from the RDFArchitect stub", resolved.isPresent());
       assertFalse(
@@ -145,5 +144,56 @@ public class RdfArchitectDirectiveTest {
     } finally {
       manager.shutdown();
     }
+  }
+
+  /**
+   * A snapshot link names no workspace. Left out of the link that opens a term, RDFArchitect 2.0
+   * looks the term up in the session's workspaces and may open the editable one the snapshot was
+   * taken from.
+   */
+  @Test
+  public void opensATermInTheWorkspaceItsSnapshotLoadsAs() throws Exception {
+    String uri = "file:///queries/snapshot.rq";
+    String text =
+        "# [rdfarchitect=" + link() + "]\nPREFIX cim: <" + CIM + ">\nSELECT * { ?s a cim:Breaker }";
+    SchemaManager manager = new SchemaManager();
+    SparqlTextDocumentService service = new SparqlTextDocumentService(manager, new NotebookDefaults());
+    try {
+      service.didOpen(
+          new DidOpenTextDocumentParams(new TextDocumentItem(uri, "sparql", 1, text)));
+      awaitSchema(manager, RdfArchitectDirective.SCHEME + link());
+
+      var terms = service.rdfArchitectTerms(uri).orElseThrow();
+      assertEquals(TOKEN, terms.snapshot());
+      assertEquals(WORKSPACE, terms.workspace());
+
+      var definitions =
+          service
+              .definition(
+                  new DefinitionParams(new TextDocumentIdentifier(uri), new Position(2, 20)))
+              .get()
+              .getLeft();
+      assertEquals(1, definitions.size());
+      String payload = URI.create(definitions.get(0).getUri()).getPath().split("/")[1];
+      String directive =
+          new String(Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8);
+      assertTrue(directive, directive.contains(" workspace=" + WORKSPACE + " "));
+    } finally {
+      service.shutdown();
+      manager.shutdown();
+    }
+  }
+
+  /** The load is asynchronous: empty until the fetch lands, then cached. */
+  private static Optional<ResolvedSchema> awaitSchema(SchemaManager manager, String source)
+      throws InterruptedException {
+    Optional<ResolvedSchema> resolved = Optional.empty();
+    for (int i = 0; i < 100 && resolved.isEmpty(); i++) {
+      resolved = manager.resolveSchema(source, null);
+      if (resolved.isEmpty()) {
+        Thread.sleep(50);
+      }
+    }
+    return resolved;
   }
 }

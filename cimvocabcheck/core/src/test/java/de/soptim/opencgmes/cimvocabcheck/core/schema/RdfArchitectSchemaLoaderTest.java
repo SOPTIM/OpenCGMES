@@ -198,6 +198,10 @@ public class RdfArchitectSchemaLoaderTest {
     EndpointSchema schema = load(baseUrl() + "/?snapshot=" + TOKEN);
 
     assertTrue(schema.hasSchema());
+    assertEquals(
+        "the link names no workspace, so the schema says which one it was read from",
+        SNAPSHOT_WORKSPACE,
+        schema.workspace());
     assertNotNull(schema.index());
     assertEquals(List.of(SCHEMA), schema.schemaGraphNames());
   }

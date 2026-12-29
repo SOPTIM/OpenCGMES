@@ -577,7 +577,7 @@ interface TermProfile {
 interface RdfArchitectTerms {
     /** Absent when the config names a workspace without saying which instance holds it. */
     baseUrl?: string | null;
-    /** Absent when the schema is read from a snapshot link, which names no workspace. */
+    /** Absent for a snapshot link that names none, until the server has read the snapshot. */
     workspace?: string | null;
     /** The snapshot the schema is read from, to load before opening a term; absent when live. */
     snapshot?: string | null;

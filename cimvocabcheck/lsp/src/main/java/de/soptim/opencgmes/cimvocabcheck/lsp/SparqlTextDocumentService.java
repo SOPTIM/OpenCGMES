@@ -403,7 +403,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
    * @param baseUrl the instance to open terms in, or {@code null} when the config names a workspace
    *     without saying where it lives — the editor knows which instance it is showing
    * @param workspace the workspace to open terms in, or {@code null} when the schema is read from a
-   *     snapshot link that does not name the workspace the snapshot loads as
+   *     snapshot link that does not name the workspace, and the snapshot has not been read yet
    * @param snapshot the snapshot the schema is read from, or {@code null} for a live workspace; the
    *     editor loads it before opening a term, since its own session may never have loaded it
    */
@@ -449,9 +449,9 @@ final class SparqlTextDocumentService implements TextDocumentService {
   }
 
   /**
-   * The workspace a term should be opened in: the one the reference names, which for a loaded
-   * snapshot's {@code SNAPSHOT_…} name is that name. A snapshot link names none, and the snapshot
-   * and schema then pin the term instead.
+   * The workspace a term should be opened in: the one the reference names, or for a snapshot link
+   * the {@code SNAPSHOT_…} workspace it loads as, once it was read. Without it, RDFArchitect 2.0
+   * may open the term in the working copy the snapshot was taken from.
    */
   private static String workspaceOf(SchemaManager.RdfArchitectRef ref) {
     if (ref.source() == null) {
