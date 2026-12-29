@@ -262,6 +262,7 @@ class RdfArchitectPanel(
 ) : JPanel(BorderLayout()) {
     private var browser: JBCefBrowser? = null
     private var shownUrl: String? = null
+    private var loadedUrl: String? = null
 
     /** (Re)builds the content if the configured URL changed since the last refresh. */
     fun refresh() {
@@ -305,7 +306,7 @@ class RdfArchitectPanel(
         refresh()
         val embedded = visibleBrowser
         if (embedded != null) {
-            embedded.loadURL(url)
+            load(embedded, url)
         } else {
             BrowserUtil.browse(url)
         }
@@ -314,7 +315,7 @@ class RdfArchitectPanel(
     private fun browserComponent(url: String): javax.swing.JComponent {
         val existing = browser
         if (existing != null) {
-            existing.loadURL(url)
+            load(existing, url)
             return existing.component
         }
         val created = JBCefBrowser.createBuilder().setUrl(url).build()
@@ -325,7 +326,17 @@ class RdfArchitectPanel(
         // browser is reused across a URL change and would otherwise keep reporting the old one.
         RdfArchitectSessionBridge.attach(project, created) { RdfArchitectToolWindowFactory.baseOf(url) }
         browser = created
+        loadedUrl = url
         return created.component
+    }
+
+    /** Loads [url] also when it was loaded last, which [JBCefBrowser.loadURL] ignores since 2025.3. */
+    private fun load(
+        target: JBCefBrowser,
+        url: String,
+    ) {
+        if (url == loadedUrl) target.cefBrowser.loadURL(url) else target.loadURL(url)
+        loadedUrl = url
     }
 
     private fun placeholder(): javax.swing.JComponent {
