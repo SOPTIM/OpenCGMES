@@ -129,8 +129,20 @@ public class QueryTemplatesTest {
     write("t.sparql", "?subject cim:p ?o .");
 
     assertEquals(
-        "<http://example.org/m1> cim:p ?o .",
-        templates().expand("{{include:t.sparql|?subject=<http://example.org/m1>}}").text());
+        "<http://example.org/m'1> cim:p ?o .",
+        templates().expand("{{include:t.sparql|?subject=<http://example.org/m'1>}}").text());
+  }
+
+  @Test
+  public void parameterValueMayBeALiteralWithBracesAndPipes() throws IOException {
+    write("it's/t.sparql", "?s cim:p ?a , ?b .");
+    String include = "{{include:it's/t.sparql|?a=\"{x}}|?b=\\\"y\\\"\" | ?b='|{{\"'}}";
+
+    assertTrue(QueryTemplates.containsDirective(include));
+    TemplateExpansion expansion = templates().expand("ASK { " + include + " }");
+
+    assertTrue(expansion.problems().isEmpty());
+    assertEquals("ASK { ?s cim:p \"{x}}|?b=\\\"y\\\"\" , '|{{\"' . }", expansion.text());
   }
 
   @Test

@@ -84,8 +84,17 @@ public final class QueryTemplates {
   /** Namespace of the IRI an unmapped {@code {{graph:...}}} placeholder expands to. */
   static final String UNMAPPED_GRAPH = "urn:cimvocabcheck:unmapped-graph:";
 
+  private static final String LITERAL =
+      "\"(?:[^\"\\\\\\v]++|\\\\.)*+\"|'(?:[^'\\\\\\v]++|\\\\.)*+'";
+
+  /** One {@code |} parameter; braces and {@code |} may only occur in its quoted literals. */
+  private static final String PART =
+      "\\|((?:[^{}|<\"'\\\\\\v]++|<(?:[^<>{}|\"\\s]*+>)?+|\\\\.|" + LITERAL + ")*+)";
+
+  private static final Pattern PARAMETERS = Pattern.compile(PART);
+
   private static final Pattern DIRECTIVE =
-      Pattern.compile("\\{\\{\\s*(include|graph)\\s*:([^{}\\r\\n]*)\\}\\}");
+      Pattern.compile("\\{\\{\\s*(include|graph)\\s*:([^{}|\\r\\n]*+(?:" + PART + ")*+)\\}\\}");
 
   private static final Pattern PARAMETER = Pattern.compile("[?$]([\\p{L}\\p{N}_]+)\\s*=\\s*(.+)");
 
@@ -480,11 +489,12 @@ public final class QueryTemplates {
       if (includes > MAX_INCLUDES || out.overflow() != null) {
         return;
       }
-      String[] parts = body.split("\\|", -1);
-      String path = parts[0].trim();
+      int pathEnd = body.indexOf('|');
+      String path = pathEnd < 0 ? body : body.substring(0, pathEnd).trim();
       Map<String, String> params = new LinkedHashMap<>();
-      for (int k = 1; k < parts.length; k++) {
-        String param = parts[k].trim();
+      Matcher parts = PARAMETERS.matcher(body).region(path.length(), body.length());
+      while (parts.find()) {
+        String param = parts.group(1).trim();
         if (param.isEmpty()) {
           continue;
         }
