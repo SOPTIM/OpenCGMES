@@ -60,6 +60,8 @@ OPTIONAL { ?subject cim:RotatingMachine.ratedS ?ratedS . }
 - **Nesting.** Templates may include other templates. A variable a template does not rename keeps
   the name its includer gave it, so `?subject` passes down a chain of includes unchanged; a
   parameter value that names a renamed variable takes its new name.
+- **Shared variables.** A template variable that is not renamed is the same variable in the query
+  and in every other include, so equal names join. Rename it per include to keep them apart.
 - **Layout.** Included lines are indented like the directive, and a template's final line break is
   dropped, so the expanded query reads like hand-written SPARQL.
 
@@ -158,11 +160,11 @@ Notebook cells are always validated as complete queries.
 
 ## Running notebook cells
 
-A cell with templates runs the expanded query. A cell whose templates cannot all be expanded is not
-run: it fails with `TEMPLATE_ERROR`, naming the first problem and its line. If the expanded query
-does not parse, the error names the template position when the problem lies in included text, and
-the error details show the expanded query with line numbers — the parser's line numbers refer to
-it.
+A cell with templates runs the expanded query, read from the saved template files: unsaved changes
+to a template are not used. A cell whose templates cannot all be expanded is not run: it fails with
+`TEMPLATE_ERROR`, naming the first problem and its line. If the expanded query does not parse, the
+error names the template position when the problem lies in included text, and the error details show
+the expanded query with line numbers — the parser's line numbers refer to it.
 
 To see what a query expands to, run **CIMNotebook: Explain Query (Algebra Plan)**: its `# Query`
 section shows the expanded query.
