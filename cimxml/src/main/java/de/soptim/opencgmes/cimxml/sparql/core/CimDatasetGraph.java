@@ -220,7 +220,7 @@ public interface CimDatasetGraph extends DatasetGraph {
           + " to check.");
     }
 
-    if (this.getModelHeader().getSupersedes()
+    if (!this.getModelHeader().getSupersedes()
         .contains(predecessorFullModel.getModelHeader().getModel())) {
       throw new IllegalArgumentException(
           "The provided predecessorFullModel dataset Model must be in current Model.Supersedes.");

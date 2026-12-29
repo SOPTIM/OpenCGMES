@@ -21,6 +21,7 @@ package de.soptim.opencgmes.cimxml.sparql.core;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
@@ -74,8 +75,7 @@ public class TestCimDatasetGraph {
     ));
   }
 
-  @Test
-  public void differenceModelToFullModel() {
+  private static CimDatasetGraph predecessorFullModel() {
     final var rdfXmlFullModel = """
         <?xml version="1.0" encoding="utf-8"?>
         <rdf:RDF xmlns:cim="http://iec.ch/TC57/CIM100#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:eu="http://iec.ch/TC57/CIM100-European#">
@@ -97,6 +97,11 @@ public class TestCimDatasetGraph {
         </rdf:RDF>
         """;
 
+    return new CimXmlParser(ErrorHandlerFactory.errorHandlerNoWarnings)
+        .parseCimModel(new StringReader(rdfXmlFullModel));
+  }
+
+  private static CimDatasetGraph differenceModel(String supersedes) {
     final var rdfxmlDifferenceModel = """
         <?xml version="1.0" encoding="utf-8"?>
         <rdf:RDF
@@ -106,7 +111,7 @@ public class TestCimDatasetGraph {
             xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
          <dm:DifferenceModel rdf:about="urn:uuid:08984e27-811f-4042-9125-1531ae0de0f6">
             <md:Model.profile>http://soptim.de/CIM/MyProfile/1.1</md:Model.profile>
-            <md:Model.Supersedes>urn:uuid:d4336345-ad68-4566-afab-d9798ec5ca86</md:Model.Supersedes>
+            %s
             <dm:preconditions rdf:parseType="Statements">
         
                 <!-- expect the following element to be present in the model
@@ -149,12 +154,43 @@ public class TestCimDatasetGraph {
         
          </dm:DifferenceModel>
         </rdf:RDF>
-        """;
+        """.formatted(supersedes);
 
-    var predecessorFullModel = new CimXmlParser(ErrorHandlerFactory.errorHandlerNoWarnings)
-        .parseCimModel(new StringReader(rdfXmlFullModel));
-    var differenceModel = new CimXmlParser(ErrorHandlerFactory.errorHandlerNoWarnings)
+    return new CimXmlParser(ErrorHandlerFactory.errorHandlerNoWarnings)
         .parseCimModel(new StringReader(rdfxmlDifferenceModel));
+  }
+
+  @Test
+  public void rejectsWrongPredecessor() {
+    var predecessor = predecessorFullModel();
+    var difference = differenceModel(
+        "<md:Model.Supersedes rdf:resource=\"urn:uuid:f086bea4-3428-4e49-8214-752fdeb1e2e4\"/>");
+    assertThrows(IllegalArgumentException.class,
+        () -> difference.differenceModelToFullModel(predecessor));
+  }
+
+  @Test
+  public void rejectsMissingSupersedes() {
+    var predecessor = predecessorFullModel();
+    var difference = differenceModel("");
+    assertThrows(IllegalArgumentException.class,
+        () -> difference.differenceModelToFullModel(predecessor));
+  }
+
+  @Test
+  public void rejectsLiteralPredecessorId() {
+    var predecessor = predecessorFullModel();
+    var difference = differenceModel(
+        "<md:Model.Supersedes>urn:uuid:d4336345-ad68-4566-afab-d9798ec5ca86</md:Model.Supersedes>");
+    assertThrows(IllegalArgumentException.class,
+        () -> difference.differenceModelToFullModel(predecessor));
+  }
+
+  @Test
+  public void differenceModelToFullModel() {
+    var predecessorFullModel = predecessorFullModel();
+    var differenceModel = differenceModel(
+        "<md:Model.Supersedes rdf:resource=\"urn:uuid:d4336345-ad68-4566-afab-d9798ec5ca86\"/>");
 
     var fullGraph = differenceModel.differenceModelToFullModel(predecessorFullModel);
     assertNotNull(fullGraph);
