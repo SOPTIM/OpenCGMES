@@ -18,15 +18,19 @@
 
 package de.soptim.opencgmes.writer;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
+import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
 import de.soptim.opencgmes.cimxml.parser.RdfXmlParser;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistryStd;
 import de.soptim.opencgmes.cimxml.sparql.core.LinkedCimDatasetGraph;
 import de.soptim.opencgmes.cimxml.writer.WriterCimXmlStaxSr;
 import java.io.ByteArrayOutputStream;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.riot.system.PrefixMap;
@@ -113,7 +117,8 @@ public class TestWriterCIMXMLConformity {
     final var writer = new WriterCimXmlStaxSr();
     var byteArrayOutputStream = new ByteArrayOutputStream();
     writer.write(byteArrayOutputStream, cimDatasetGraph, null, true);
-    assertEquals(cimxmlInstanceData, byteArrayOutputStream.toString());
+    assertArrayEquals(cimxmlInstanceData.getBytes(StandardCharsets.UTF_8),
+        byteArrayOutputStream.toByteArray());
   }
 
   @Test
@@ -348,9 +353,7 @@ public class TestWriterCIMXMLConformity {
     assertEquals(cimxmlInstanceData, byteArrayOutputStream.toString());
   }
 
-  @Test
-  public void writeFullModelGraphRdfIdAware() {
-
+  private static CimProfileRegistryStd classRegistry() {
     final var rdfxmlProfile = """
         <?xml version="1.0" encoding="UTF-8"?>
         <rdf:RDF
@@ -407,6 +410,41 @@ public class TestWriterCIMXMLConformity {
 
     var registry = new CimProfileRegistryStd();
     registry.register(profile);
+    return registry;
+  }
+
+  @Test
+  public void preservesNoncanonicalIdentifiersAndHeaderReferences() {
+    var xml = """
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:cim="http://iec.ch/TC57/CIM100#" xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#">
+          <md:FullModel rdf:about="urn:uuid:08984e27-811f-4042-9125-1531ae0de0f6">
+            <md:Model.profile>http://example.org/MyCustom/1/1</md:Model.profile>
+            <md:Model.Supersedes rdf:resource="urn:uuid:_e397d217-90e2-4089-ad9d-35db0f148f17"/>
+            <md:Model.DependentOn rdf:resource="urn:uuid:2399cbd2-9a39-11e0-aa80-0800200c9a66_EU"/>
+          </md:FullModel>
+          <cim:ClassA rdf:about="urn:uuid:#_legacy">
+            <cim:ClassA.reference rdf:resource="https://example.org/urn:uuid:part"/>
+          </cim:ClassA>
+          <cim:ClassB rdf:about="urn:uuid:ABCDEF01-2345-6789-abcd-ef0123456789"/>
+        </rdf:RDF>
+        """;
+    var parser = new CimXmlParser();
+    var model = parser.parseCimModel(new StringReader(xml));
+    for (var aware : new boolean[] {false, true}) {
+      var out = new ByteArrayOutputStream();
+      new WriterCimXmlStaxSr().write(out, model, null, true, aware ? classRegistry() : null);
+      var written = out.toString(StandardCharsets.UTF_8);
+      assertTrue(written, written.contains("rdf:about=\"urn:uuid:#_legacy\""));
+      var read = parser.parseCimModel(new StringReader(written));
+      assertTrue(model.getBody().isIsomorphicWith(read.getBody()));
+      assertTrue(model.getModelHeader().isIsomorphicWith(read.getModelHeader()));
+    }
+  }
+
+  @Test
+  public void writeFullModelGraphRdfIdAware() {
+    var registry = classRegistry();
 
     var graph = GraphFactory.createDefaultGraph();
     graph.add(
@@ -466,7 +504,8 @@ public class TestWriterCIMXMLConformity {
     final var writer = new WriterCimXmlStaxSr();
     var byteArrayOutputStream = new ByteArrayOutputStream();
     writer.write(byteArrayOutputStream, cimDatasetGraph, null, true, registry);
-    assertEquals(cimxmlInstanceData, byteArrayOutputStream.toString());
+    assertArrayEquals(cimxmlInstanceData.getBytes(StandardCharsets.UTF_8),
+        byteArrayOutputStream.toByteArray());
   }
 
   @Test

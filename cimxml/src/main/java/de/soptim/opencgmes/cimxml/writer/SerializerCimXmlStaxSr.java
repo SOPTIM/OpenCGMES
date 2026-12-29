@@ -25,6 +25,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import org.apache.jena.graph.Graph;
@@ -41,6 +42,9 @@ class SerializerCimXmlStaxSr {
   private static final String differenceModelNamespaceUri = "http://iec.ch/TC57/61970-552/DifferenceModel/1#";
   private static final String xmlNS = "http://www.w3.org/XML/1998/namespace";
   private static final String baseUri = "urn:uuid:";
+  // Only these IRIs round-trip through CIMXML's _uuid and #_uuid shorthand.
+  private static final Pattern UUID_IRI = Pattern.compile(
+      "urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
   private static final String cimxmlStandard = "iec61970-552";
   private static final String cimxmlVersionString = "version=\"2.0\"";
@@ -186,9 +190,9 @@ class SerializerCimXmlStaxSr {
         warn("The type URI " + typeNode.getURI() + " was not found in the CimProfileRegistry."
             + " Instances of this type will be printed as rdf:about.");
         typesNotFound.add(typeNode);
-      } else if (!typeInfo.isDescription() && subjectNode.getURI().startsWith(baseUri)) {
+      } else if (!typeInfo.isDescription() && UUID_IRI.matcher(subjectNode.getURI()).matches()) {
         xmlStreamWriter.writeAttribute(
-            rdfUri, id, replaceUrnUuidWithUnderscore(subjectNode.getURI()));
+            rdfUri, id, "_" + subjectNode.getURI().substring(baseUri.length()));
         return;
       }
     }
@@ -328,11 +332,7 @@ class SerializerCimXmlStaxSr {
   }
 
   private static String replaceUrnUuidWithHash(String uri) {
-    return uri.replace(baseUri, "#_");
-  }
-
-  private static String replaceUrnUuidWithUnderscore(String uri) {
-    return uri.replace(baseUri, "_");
+    return UUID_IRI.matcher(uri).matches() ? "#_" + uri.substring(baseUri.length()) : uri;
   }
 
   private void warn(String message) {
