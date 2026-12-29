@@ -1455,9 +1455,11 @@ public final class ShaclShapeAnalyzer {
         .anyMatch(term -> term.isURI() && namespaceOf(term).equals(namespace));
   }
 
+  /** The IRI up to its last {@code #} or {@code /}, or up to its last colon if it has neither. */
   private static String namespaceOf(Node uri) {
     String iri = uri.getURI();
-    return iri.substring(0, Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/')) + 1);
+    int end = Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/'));
+    return iri.substring(0, (end < 0 ? iri.lastIndexOf(':') : end) + 1);
   }
 
   /** Whether {@code m} exists as a class, property or enumeration member in the CIM schema. */

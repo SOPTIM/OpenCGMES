@@ -68,7 +68,8 @@ public class ShaclCoverageChecksTest {
           + "  rdfs:domain cim:ACLineSegment ; rdfs:range xsd:float .\n"
           + "cim:Document a rdfs:Class .\n"
           + "cim:Document.conformsTo a rdf:Property ;\n"
-          + "  rdfs:domain cim:Document ; rdfs:range xsd:anyURI .\n";
+          + "  rdfs:domain cim:Document ; rdfs:range xsd:anyURI .\n"
+          + "<urn:example:schema:Document> a rdfs:Class .\n";
 
   private static final String PREFIXES =
       "@prefix sh:   <http://www.w3.org/ns/shacl#> .\n"
@@ -163,7 +164,8 @@ public class ShaclCoverageChecksTest {
     var r =
         shacl(
             "ex:ConformsTo a sh:PropertyShape ; sh:path cim:Document.conformsTo ;\n"
-                + "  sh:qualifiedValueShape [ sh:in ( <https://example.org/profile/1.0> ) ] ;\n"
+                + "  sh:qualifiedValueShape [\n"
+                + "    sh:in ( <https://example.org/profile/1.0> <urn:uuid:1> ) ] ;\n"
                 + "  sh:qualifiedMinCount 1 .\n"
                 + "ex:Detached a sh:NodeShape ;\n"
                 + "  sh:qualifiedValueShape [ sh:in ( <https://example.org/profile/2.0> ) ] ;\n"
