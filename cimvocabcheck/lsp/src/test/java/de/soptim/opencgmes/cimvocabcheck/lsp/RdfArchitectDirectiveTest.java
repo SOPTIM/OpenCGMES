@@ -157,10 +157,10 @@ public class RdfArchitectDirectiveTest {
     String text =
         "# [rdfarchitect=" + link() + "]\nPREFIX cim: <" + CIM + ">\nSELECT * { ?s a cim:Breaker }";
     SchemaManager manager = new SchemaManager();
-    SparqlTextDocumentService service = new SparqlTextDocumentService(manager, new NotebookDefaults());
+    SparqlTextDocumentService service =
+        new SparqlTextDocumentService(manager, new NotebookDefaults());
     try {
-      service.didOpen(
-          new DidOpenTextDocumentParams(new TextDocumentItem(uri, "sparql", 1, text)));
+      service.didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(uri, "sparql", 1, text)));
       awaitSchema(manager, RdfArchitectDirective.SCHEME + link());
 
       var terms = service.rdfArchitectTerms(uri).orElseThrow();
@@ -175,8 +175,7 @@ public class RdfArchitectDirectiveTest {
               .getLeft();
       assertEquals(1, definitions.size());
       String payload = URI.create(definitions.get(0).getUri()).getPath().split("/")[1];
-      String directive =
-          new String(Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8);
+      String directive = new String(Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8);
       assertTrue(directive, directive.contains(" workspace=" + WORKSPACE + " "));
     } finally {
       service.shutdown();
