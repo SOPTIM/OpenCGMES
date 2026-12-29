@@ -253,6 +253,22 @@ public class QueryTemplatesTest {
   }
 
   @Test
+  public void substitutedTextCountsTowardsTheLimit() throws IOException {
+    write("t.sparql", "?a cim:p ?b .\n".repeat(1_000));
+    String value = "<urn:" + "x".repeat(QueryTemplates.MAX_LENGTH / 1_000) + ">";
+    String include = "{{include:t.sparql|?a=" + value + "}}";
+
+    TemplateExpansion expansion = templates().expand("ASK { " + include + " }");
+
+    assertTrue(expansion.text().length() <= QueryTemplates.MAX_LENGTH);
+    assertEquals(1, expansion.problems().size());
+    TemplateProblem problem = expansion.problems().get(0);
+    assertTrue(problem.message(), problem.message().contains("too much text"));
+    assertEquals(6, problem.start());
+    assertEquals(6 + include.length(), problem.end());
+  }
+
+  @Test
   public void aTemplateThatIsNoFileOrTooLargeIsAProblem() throws IOException {
     write("templates/large.sparql", " ".repeat(QueryTemplates.MAX_LENGTH + 1));
 

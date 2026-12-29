@@ -79,13 +79,15 @@ final class ExpansionBuilder {
 
   private final StringBuilder text = new StringBuilder();
   private final List<Segment> segments = new ArrayList<>();
+  private Segment overflow;
 
   String text() {
     return text.toString();
   }
 
-  int length() {
-    return text.length();
+  /** The first text that no longer fitted, or {@code null}; nothing is inserted after it. */
+  Segment overflow() {
+    return overflow;
   }
 
   List<Segment> segments() {
@@ -126,9 +128,9 @@ final class ExpansionBuilder {
    */
   void insert(String value, Frame frame, int srcFrom, int srcTo) {
     if (frame.template() == null) {
-      add(value, new Segment(0, 0, srcFrom, srcTo, false, null, 0, false));
+      addLimited(value, new Segment(0, 0, srcFrom, srcTo, false, null, 0, false));
     } else {
-      add(
+      addLimited(
           value,
           new Segment(
               0, 0, frame.topStart(), frame.topEnd(), false, frame.template(), srcFrom, false));
@@ -167,9 +169,19 @@ final class ExpansionBuilder {
   }
 
   private void addTemplateText(String src, int from, int to, Frame frame) {
-    add(
+    addLimited(
         src.substring(from, to),
         new Segment(0, 0, frame.topStart(), frame.topEnd(), false, frame.template(), from, true));
+  }
+
+  /** Appends text the document does not contain itself, up to {@link QueryTemplates#MAX_LENGTH}. */
+  private void addLimited(String value, Segment origin) {
+    if (overflow == null && text.length() + value.length() > QueryTemplates.MAX_LENGTH) {
+      overflow = origin;
+    }
+    if (overflow == null) {
+      add(value, origin);
+    }
   }
 
   /** Appends {@code value} with the origin of {@code origin}, merging contiguous verbatim runs. */

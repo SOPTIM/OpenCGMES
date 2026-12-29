@@ -20,6 +20,7 @@ package de.soptim.opencgmes.cimvocabcheck.core.template;
 
 import de.soptim.opencgmes.cimvocabcheck.core.config.TemplatesConfig;
 import de.soptim.opencgmes.cimvocabcheck.core.template.ExpansionBuilder.Frame;
+import de.soptim.opencgmes.cimvocabcheck.core.template.ExpansionBuilder.Segment;
 import de.soptim.opencgmes.cimvocabcheck.core.template.ExpansionBuilder.TemplateFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -75,8 +76,10 @@ public final class QueryTemplates {
    */
   static final int MAX_INCLUDES = 10_000;
 
-  /** Longest template file, and longest text to which another template is added. */
+  /** Longest template file, and longest text that templates and graphs are inserted into. */
   static final int MAX_LENGTH = 5_000_000;
+
+  private static final String TOO_MUCH_TEXT = "The templates expand to too much text";
 
   /** Namespace of the IRI an unmapped {@code {{graph:...}}} placeholder expands to. */
   static final String UNMAPPED_GRAPH = "urn:cimvocabcheck:unmapped-graph:";
@@ -198,6 +201,11 @@ public final class QueryTemplates {
     }
     Expander expander = new Expander();
     expander.expandInto(text, Frame.DOCUMENT, Map.of(), List.of());
+    Segment overflow = expander.out.overflow();
+    if (overflow != null) {
+      expander.problems.add(
+          new TemplateProblem(overflow.docStart(), overflow.docEnd(), TOO_MUCH_TEXT));
+    }
     return new TemplateExpansion(text, expander.out, expander.problems, true, false);
   }
 
@@ -382,7 +390,6 @@ public final class QueryTemplates {
     private final ExpansionBuilder out = new ExpansionBuilder();
     private final List<TemplateProblem> problems = new ArrayList<>();
     private int includes;
-    private boolean tooLarge;
 
     /**
      * Expands {@code src} into the output.
@@ -467,11 +474,10 @@ public final class QueryTemplates {
         Map<String, String> env,
         List<TemplateFile> chain) {
       includes++;
-      if (includes > MAX_INCLUDES || out.length() > MAX_LENGTH) {
-        if (!tooLarge) {
-          problem(frame, start, end, "The templates expand to too much text");
-        }
-        tooLarge = true;
+      if (includes == MAX_INCLUDES + 1) {
+        problem(frame, start, end, TOO_MUCH_TEXT);
+      }
+      if (includes > MAX_INCLUDES || out.overflow() != null) {
         return;
       }
       String[] parts = body.split("\\|", -1);
