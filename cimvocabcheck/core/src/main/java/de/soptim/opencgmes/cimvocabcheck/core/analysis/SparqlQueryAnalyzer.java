@@ -82,10 +82,12 @@ public final class SparqlQueryAnalyzer {
   public static final String RELATIVE_IRI_BASE = "https://opencgmes.soptim.de/cimvocabcheck/base/";
 
   /**
-   * Matches the position in a Jena parser message: "at line N, column C" or "Line N, column C:".
+   * Matches the position in a Jena parser message: "at line N, column C" or "Line N, column C:". An
+   * "Encountered" message quotes the rejected token before the position, and a quoted literal can
+   * contain such a text itself, so the last match counts there.
    */
   private static final Pattern MESSAGE_POSITION =
-      Pattern.compile("(?i)\\bline (\\d+), column (\\d+)");
+      Pattern.compile("(?is)^(?:Encountered .* at |.*?\\b)line (\\d+), column (\\d+)");
 
   /** Parses the query and runs the analysis. */
   public SparqlQueryAnalysis analyze(String queryString) throws InvalidQueryException {

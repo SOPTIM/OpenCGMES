@@ -83,6 +83,23 @@ public class SyntaxOnlyValidationTest {
   }
 
   @Test
+  public void positionInsideARejectedLiteralOfAnUpdateIsIgnored() {
+    assertRejectedLiteralIsReported("INSERT DATA { <urn:s> \"at line 1, column 1.\" <urn:o> }");
+  }
+
+  @Test
+  public void positionInsideARejectedLiteralOfAQueryIsIgnored() {
+    assertRejectedLiteralIsReported("SELECT * {\n  ?s \"at line 1, column 1.\" ?o\n}");
+  }
+
+  private static void assertRejectedLiteralIsReported(String text) {
+    var result = SparqlValidationApi.checkSyntaxOnly(text);
+    assertEquals(1, result.annotations().size());
+    String message = result.annotations().get(0).message();
+    assertTrue(message, message.startsWith("Encountered \" <STRING_LITERAL2>"));
+  }
+
+  @Test
   public void aQueryNestedTooDeeplyForTheParserIsASyntaxErrorNotACrash() {
     int depth = 50_000;
     String query =
