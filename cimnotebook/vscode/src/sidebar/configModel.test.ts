@@ -263,6 +263,15 @@ describe("applyConfigModel", () => {
         });
     });
 
+    it("leaves graph placeholders as written when something else is edited", () => {
+        const text =
+            '{ "cimvocabcheck": { "templates": { "graphs": { "todo": "", " tp ": "urn:tp" } } } }';
+        const model = parseConfigModel(text);
+        model.maxRows = 5;
+        const result = applyConfigModel(text, model);
+        assert.deepEqual(parseConfigModel(result).templateGraphs, { todo: "", " tp ": "urn:tp" });
+    });
+
     it("drops the graphs object with its last placeholder but keeps the templates block", () => {
         const model = parseConfigModel(TEMPLATES);
         model.templateGraphs = {};

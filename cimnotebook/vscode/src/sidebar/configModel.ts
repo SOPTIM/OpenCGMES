@@ -222,9 +222,7 @@ function applyTemplateGraphs(
         result = applyEdits(result, modify(result, segments, value, FORMATTING));
     };
 
-    const wanted = Object.entries(after)
-        .map(([name, graph]) => [name.trim(), graph.trim()] as const)
-        .filter(([name, graph]) => name !== "" && graph !== "");
+    const wanted = Object.entries(after);
     if (wanted.length === 0) {
         if (before !== undefined && Object.keys(before).length > 0) {
             edit(path, undefined);
