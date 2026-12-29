@@ -183,11 +183,12 @@ manual import. It sits in the editor's right-click menu next to **Open in RDFArc
 panel's toolbar as **Send Schema**, and in the command palette.
 
 While it runs, the progress notification shows which file is being imported and how many are done, and
-cancelling it stops the import after the current file — the files imported up to then stay in the
-workspace. RDFArchitect normally asks how to handle namespace prefixes that clash; CIMNotebook
-answers for you by keeping each prefix with the namespace the workspace (or else the first file)
-binds it to, and imports the other namespaces without a prefix. Those decisions, and anything
-RDFArchitect stored but could not carry over as the file had it, are reported in a notification that links to the **CIMNotebook** output log once the schema is sent.
+cancelling it stops the import after the current file. RDFArchitect normally asks how to handle
+namespace prefixes that clash; CIMNotebook answers for you by keeping each prefix with the namespace
+the workspace (or else the first file) binds it to, and imports the other namespaces without a
+prefix. Those decisions, and anything RDFArchitect stored but could not carry over as the file had
+it, are reported in a notification that links to the **CIMNotebook** output log once the schema is
+sent.
 
 When a session is connected (see below), the schema is imported into the panel's own session and
 stays **editable** there — so changes you make to it are picked up live by validation. Without a
@@ -198,6 +199,10 @@ working copy, edited in RDFArchitect and read by validation, and RDFArchitect wo
 next to its schemas rather than replace them. **Send Schema** then says so and offers to show the
 workspace instead. To start over from the schema files, delete the workspace in RDFArchitect and
 send again.
+
+The same goes for an import into the connected session that was cancelled, or in which RDFArchitect
+could not read some of the files: it keeps the schemas it did read. The message names the workspace
+and offers to show it; delete it in RDFArchitect, fix the files and send again.
 
 You are not expected to remember to run it. When the panel opens, CIMNotebook checks what
 RDFArchitect has of this workspace's schema and offers to send it:

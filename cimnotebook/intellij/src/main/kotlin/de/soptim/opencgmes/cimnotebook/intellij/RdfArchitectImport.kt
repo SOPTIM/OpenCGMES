@@ -119,6 +119,45 @@ object RdfArchitectImport {
             "${comparison.prefix} stays bound to <$holder>; imported without a prefix: $others"
         }
 
+    /**
+     * Runs an import that creates [workspace] in the connected session.
+     *
+     * RDFArchitect stores the files it could read even when others failed or the import was
+     * cancelled, and the next send is refused as long as that workspace is there. It creates none
+     * when it stored nothing, so it is asked rather than assumed: [onLeftBehind] is called only if
+     * the workspace is there after an import that failed or was cancelled. However the import ended,
+     * the language server reads that session and has to look again ([refresh]).
+     */
+    fun <T> intoSession(
+        workspace: String,
+        run: () -> T,
+        listWorkspaces: () -> List<String>,
+        refresh: () -> Unit,
+        onLeftBehind: () -> Unit,
+    ): T =
+        try {
+            run()
+        } catch (e: Throwable) {
+            if (workspace in runCatching(listWorkspaces).getOrDefault(emptyList())) {
+                onLeftBehind()
+            }
+            throw e
+        } finally {
+            refresh()
+        }
+
+    /** How an import ended, and what to do about the workspace it left in the session, if any. */
+    fun describeEnd(
+        reason: String,
+        leftBehind: String?,
+    ): String =
+        if (leftBehind == null) {
+            reason
+        } else {
+            "${reason.trimEnd('.', ' ', '\n')}. The schemas imported so far stay in workspace " +
+                "\"$leftBehind\": delete it in RDFArchitect before sending the schema again."
+        }
+
     /** The files a finished import could not parse. */
     fun failedFiles(status: JobStatus): List<String> = status.outcome?.failedFileNames.orEmpty()
 

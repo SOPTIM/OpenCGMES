@@ -60,7 +60,8 @@ The server provides, for `.rq` / `.sparql` (SPARQL) and `.ttl` / `.shacl` (SHACL
   comes from anywhere else; backs the editors'
   **Open in RDFArchitect** action and its profile chooser), and
   `cimvocabcheck.refreshRdfArchitect` (no arguments; reads everything that comes from RDFArchitect
-  again at once — the editors send it after **Send Schema** imported into the connected session).
+  again at once — the editors send it after **Send Schema** imported into the connected session, also
+  when the import failed or was cancelled).
 
 ## Configuration discovery
 

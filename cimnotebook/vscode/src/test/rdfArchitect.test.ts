@@ -23,12 +23,14 @@ import {
     defaultPrefixDecisions,
     escapeHtml,
     failedFiles,
+    importIntoSession,
     importProgress,
     type ImportJobStatus,
     localNameOf,
     normalizeBaseUrl,
     originOf,
     parseTermLink,
+    PartialImportError,
     redactSecrets,
     requestSignal,
     sessionVerdict,
@@ -344,6 +346,58 @@ describe("import outcome", () => {
 
     it("lists what was not carried over, one line per file, with the reason where given", () => {
         assert.deepEqual(uncarriedItems(finished), ["EQ.rdf: cims:foo (no domain), cims:bar"]);
+    });
+});
+
+describe("importIntoSession", () => {
+    /** Runs an import that ends as {@code run} does, in a session then holding {@code held}. */
+    const importWith = async (run: () => Promise<string[]>, held: () => Promise<string[]>) => {
+        let refreshed = 0;
+        const result = await importIntoSession("grid", {
+            run,
+            listWorkspaces: held,
+            refresh: async () => void refreshed++,
+        }).then(
+            (notes) => ({ notes, error: undefined }),
+            (error: unknown) => ({ notes: undefined, error }),
+        );
+        return { ...result, refreshed };
+    };
+    const failure = new Error("RDFArchitect could not parse: broken.rdf");
+    const fails = () => Promise.reject(failure);
+
+    it("says to delete the workspace when a failed import left one", async () => {
+        const { error, refreshed } = await importWith(fails, async () => ["other", "grid"]);
+        assert.ok(error instanceof PartialImportError);
+        assert.equal(error.workspace, "grid");
+        assert.equal(error.cause, failure);
+        assert.equal(
+            error.message,
+            "RDFArchitect could not parse: broken.rdf. The schemas imported so far stay in " +
+                'workspace "grid": delete it in RDFArchitect before sending the schema again.',
+        );
+        assert.equal(refreshed, 1);
+    });
+
+    it("says nothing about a workspace when the import stored nothing", async () => {
+        const { error, refreshed } = await importWith(fails, async () => ["other"]);
+        assert.equal(error, failure);
+        assert.equal(refreshed, 1);
+    });
+
+    it("reports the import's own error when the session cannot be asked", async () => {
+        const { error, refreshed } = await importWith(fails, () => Promise.reject(new Error("x")));
+        assert.equal(error, failure);
+        assert.equal(refreshed, 1);
+    });
+
+    it("has the language server look again after a complete import too", async () => {
+        const { notes, refreshed } = await importWith(
+            async () => ["a note"],
+            async () => ["grid"],
+        );
+        assert.deepEqual(notes, ["a note"]);
+        assert.equal(refreshed, 1);
     });
 });
 

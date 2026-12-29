@@ -21,6 +21,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
@@ -52,6 +53,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import javax.swing.Icon
 
 /**
  * Hands the workspace's configured schema to RDFArchitect and keeps track of what was handed over.
@@ -74,6 +76,7 @@ object RdfArchitectSchemaHandoff {
     private const val HANDOFF_KEY = "cimnotebook.rdfArchitect.handoff"
     private const val OPT_OUT_KEY = "cimnotebook.rdfArchitect.handoff.optOut"
     private const val NOTIFICATION_GROUP = "CIMNotebook"
+    private const val SHOW = "Show in RDFArchitect"
 
     /** An instance that is gone must not hold a background task for the OS's connect timeout. */
     private val PROBE_TIMEOUT: Duration = Duration.ofSeconds(10)
@@ -122,8 +125,8 @@ object RdfArchitectSchemaHandoff {
     ) {
         ProgressManager.getInstance().run(
             object : Task.Backgroundable(project, "Sending schema to RDFArchitect", true) {
-                /** The workspace an import was started for, to say where a cancelled one left off. */
-                private var importing: String? = null
+                /** The workspace an import that failed or was cancelled left in the connected session. */
+                private var leftBehind: String? = null
 
                 override fun run(indicator: ProgressIndicator) {
                     indicator.text = "Resolving workspace schema…"
@@ -147,21 +150,43 @@ object RdfArchitectSchemaHandoff {
                             ?.takeIf { it.url == base.trimEnd('/') }
                     val workspace = workspaceNameFor(info.configFile)
                     var token: String? = null
-                    var notes: List<String>
+                    val notes: List<String>
                     RdfArchitectClient(base, session?.id, indicator).use { client ->
                         if (session != null && workspace in client.listWorkspaces()) {
-                            invokeLater { explainExisting(project, base, workspace, termIri) }
+                            invokeLater {
+                                offerToShow(
+                                    project,
+                                    "RDFArchitect already has workspace \"$workspace\" in this session, so it " +
+                                        "is not overwritten: it is what validation reads, with any edits made " +
+                                        "there. To start over from the schema files, delete the workspace in " +
+                                        "RDFArchitect and send the schema again.",
+                                    Messages.getInformationIcon(),
+                                    workspaceLink(base, workspace, null, termIri),
+                                )
+                            }
                             return
                         }
                         indicator.text = "Uploading ${info.schemaFiles.size} schema file(s)…"
-                        importing = workspace
-                        notes =
+                        val import = {
                             client.importSchemas(workspace, info.schemaFiles.map(Path::of)) { status ->
                                 val progress = RdfArchitectImport.progress(status)
                                 indicator.text = "Importing schema into RDFArchitect"
                                 indicator.text2 = progress.message
                                 indicator.isIndeterminate = progress.fraction == null
                                 progress.fraction?.let { indicator.fraction = it }
+                            }
+                        }
+                        notes =
+                            if (session == null) {
+                                import()
+                            } else {
+                                RdfArchitectImport.intoSession(
+                                    workspace,
+                                    run = import,
+                                    listWorkspaces = { client.listWorkspaces(cancellable = false) },
+                                    refresh = { refreshLanguageServer(project) },
+                                    onLeftBehind = { leftBehind = workspace },
+                                )
                             }
                         notes.forEach { LOG.warn("RDFArchitect import into \"$workspace\": $it") }
                         indicator.text2 = ""
@@ -185,12 +210,6 @@ object RdfArchitectSchemaHandoff {
                                     .toString(),
                         ),
                     )
-                    if (session != null) {
-                        // Into the connected session, which the language server may have found
-                        // without this workspace a moment ago: have it look again now rather than
-                        // after its retry delay.
-                        refreshLanguageServer(project)
-                    }
                     val url = workspaceLink(base, workspace, token, termIri)
                     invokeLater { RdfArchitectToolWindowFactory.openUrl(project, url) }
                     if (notes.isNotEmpty()) {
@@ -204,22 +223,34 @@ object RdfArchitectSchemaHandoff {
                 }
 
                 override fun onCancel() {
-                    val workspace = importing ?: return
+                    val workspace = leftBehind
+                    val message = RdfArchitectImport.describeEnd("Sending the schema was cancelled.", workspace)
                     notify(
                         project,
-                        "Sending the schema was cancelled; the files imported so far stay in " +
-                            "RDFArchitect workspace \"${StringUtil.escapeXmlEntities(workspace)}\".",
+                        StringUtil.escapeXmlEntities(message),
                         NotificationType.INFORMATION,
+                        workspace?.let { workspaceLink(base, it, null, termIri) },
                     )
                 }
 
                 override fun onThrowable(error: Throwable) {
-                    invokeLater {
-                        Messages.showErrorDialog(
-                            project,
+                    val workspace = leftBehind
+                    val message =
+                        RdfArchitectImport.describeEnd(
                             "Send Schema to RDFArchitect failed: ${error.message}",
-                            "CIMNotebook",
+                            workspace,
                         )
+                    invokeLater {
+                        if (workspace == null) {
+                            Messages.showErrorDialog(project, message, "CIMNotebook")
+                        } else {
+                            offerToShow(
+                                project,
+                                message,
+                                Messages.getErrorIcon(),
+                                workspaceLink(base, workspace, null, termIri),
+                            )
+                        }
                     }
                 }
             },
@@ -227,28 +258,26 @@ object RdfArchitectSchemaHandoff {
     }
 
     /**
-     * Explains why a send into the connected session imported nothing, and offers to show the
-     * workspace that is already there. Must be called on the EDT.
+     * Explains what became of a send into the connected session, and offers to show the workspace
+     * that is there instead ([url]). Must be called on the EDT.
      */
-    private fun explainExisting(
+    private fun offerToShow(
         project: Project,
-        base: String,
-        workspace: String,
-        termIri: String?,
+        message: String,
+        icon: Icon,
+        url: String,
     ) {
         val choice =
             Messages.showOkCancelDialog(
                 project,
-                "RDFArchitect already has workspace \"$workspace\" in this session, so it is not " +
-                    "overwritten: edits made there are what validation reads. To start over from " +
-                    "the schema files, delete the workspace in RDFArchitect and send the schema again.",
+                message,
                 "CIMNotebook",
-                "Show in RDFArchitect",
+                SHOW,
                 "Close",
-                Messages.getInformationIcon(),
+                icon,
             )
         if (choice == Messages.OK) {
-            RdfArchitectToolWindowFactory.openUrl(project, workspaceLink(base, workspace, null, termIri))
+            RdfArchitectToolWindowFactory.openUrl(project, url)
         }
     }
 
@@ -386,7 +415,11 @@ object RdfArchitectSchemaHandoff {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Asks the language server to read RDFArchitect again; see `cimvocabcheck.refreshRdfArchitect`. */
+    /**
+     * Has the language server read RDFArchitect again now (`cimvocabcheck.refreshRdfArchitect`) rather
+     * than after its retry delay: a moment ago it may have found the connected session without the
+     * workspace just imported.
+     */
     private fun refreshLanguageServer(project: Project) {
         LanguageServerManager
             .getInstance(project)
@@ -446,16 +479,26 @@ object RdfArchitectSchemaHandoff {
             }
         }
 
+    /** Shows a notification, with an action opening [showUrl] in the tool window when given. */
     private fun notify(
         project: Project,
         content: String,
         type: NotificationType,
+        showUrl: String? = null,
     ) {
-        NotificationGroupManager
-            .getInstance()
-            .getNotificationGroup(NOTIFICATION_GROUP)
-            .createNotification("CIMNotebook", content, type)
-            .notify(project)
+        val notification =
+            NotificationGroupManager
+                .getInstance()
+                .getNotificationGroup(NOTIFICATION_GROUP)
+                .createNotification("CIMNotebook", content, type)
+        if (showUrl != null) {
+            notification.addAction(
+                NotificationAction.createSimpleExpiring(SHOW) {
+                    RdfArchitectToolWindowFactory.openUrl(project, showUrl)
+                },
+            )
+        }
+        notification.notify(project)
     }
 
     /**
@@ -527,10 +570,15 @@ object RdfArchitectSchemaHandoff {
         override fun close() = http.close()
 
         /** The workspaces of the session. */
-        fun listWorkspaces(): List<String> =
+        fun listWorkspaces(cancellable: Boolean = true): List<String> =
             JsonParser
-                .parseString(send(HttpRequest.newBuilder(URI.create("$api/workspaces")).GET().build()).body())
-                .asJsonArray
+                .parseString(
+                    send(
+                        HttpRequest.newBuilder(URI.create("$api/workspaces")).GET().build(),
+                        if (cancellable) REQUEST_TIMEOUT else PROBE_TIMEOUT,
+                        cancellable,
+                    ).body(),
+                ).asJsonArray
                 .mapNotNull { entry ->
                     entry
                         .takeIf { it.isJsonObject }
@@ -630,8 +678,24 @@ object RdfArchitectSchemaHandoff {
                 // importing into a workspace nobody waits for. Not under the indicator, which may be
                 // what got us here, but bounded by the request timeout all the same.
                 if (!settled) {
-                    runCatching { send(HttpRequest.newBuilder(job).DELETE().build(), cancellable = false) }
+                    runCatching { cancelImport(job) }
                 }
+            }
+        }
+
+        /**
+         * Cancels an import job and waits, briefly, for its end: RDFArchitect finishes the file it is
+         * at and only then stores what it has read, so until then nobody can tell what the import left.
+         */
+        private fun cancelImport(job: URI) {
+            send(HttpRequest.newBuilder(job).DELETE().build(), PROBE_TIMEOUT, cancellable = false)
+            val deadline = System.nanoTime() + PROBE_TIMEOUT.toNanos()
+            while (System.nanoTime() < deadline) {
+                val answer = send(HttpRequest.newBuilder(job).GET().build(), PROBE_TIMEOUT, cancellable = false)
+                if (RdfArchitectImport.parse(answer.body()).isSettled) {
+                    return
+                }
+                Thread.sleep(IMPORT_POLL_INTERVAL.toMillis())
             }
         }
 

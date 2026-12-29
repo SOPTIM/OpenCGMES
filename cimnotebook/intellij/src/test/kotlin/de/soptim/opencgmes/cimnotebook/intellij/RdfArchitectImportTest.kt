@@ -19,8 +19,10 @@ package de.soptim.opencgmes.cimnotebook.intellij
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 /** Reading RDFArchitect's import job status into progress and notes. */
 class RdfArchitectImportTest {
@@ -110,5 +112,59 @@ class RdfArchitectImportTest {
         assertTrue(status.isSettled)
         assertEquals(listOf("EQ.rdf: cims:foo (no domain), cims:bar"), RdfArchitectImport.uncarriedItems(status))
         assertEquals(listOf("broken.rdf"), RdfArchitectImport.failedFiles(status))
+    }
+
+    /** How an import that ends as [run] does turned out, in a session then holding [held]. */
+    private fun importWith(
+        run: () -> List<String>,
+        held: () -> List<String>,
+    ): Triple<Result<List<String>>, Boolean, Int> {
+        var leftBehind = false
+        var refreshed = 0
+        val result =
+            runCatching {
+                RdfArchitectImport.intoSession(
+                    "grid",
+                    run = run,
+                    listWorkspaces = held,
+                    refresh = { refreshed++ },
+                    onLeftBehind = { leftBehind = true },
+                )
+            }
+        return Triple(result, leftBehind, refreshed)
+    }
+
+    @Test
+    fun `an import that failed reports the workspace it left, and the server looks again`() {
+        val failure = IOException("RDFArchitect could not parse: broken.rdf")
+        val (result, leftBehind, refreshed) = importWith({ throw failure }, { listOf("other", "grid") })
+        assertSame(failure, result.exceptionOrNull())
+        assertTrue(leftBehind)
+        assertEquals(1, refreshed)
+        assertEquals(
+            "RDFArchitect could not parse: broken.rdf. The schemas imported so far stay in workspace " +
+                "\"grid\": delete it in RDFArchitect before sending the schema again.",
+            RdfArchitectImport.describeEnd(failure.message!!, "grid"),
+        )
+    }
+
+    @Test
+    fun `an import that stored nothing leaves no workspace to delete`() {
+        val failure = IOException("RDFArchitect could not parse: broken.rdf")
+        for (held in listOf<() -> List<String>>({ listOf("other") }, { throw IOException("unreachable") })) {
+            val (result, leftBehind, refreshed) = importWith({ throw failure }, held)
+            assertSame(failure, result.exceptionOrNull())
+            assertFalse(leftBehind)
+            assertEquals(1, refreshed)
+        }
+        assertEquals(failure.message, RdfArchitectImport.describeEnd(failure.message!!, null))
+    }
+
+    @Test
+    fun `the server looks again after a complete import too`() {
+        val (result, leftBehind, refreshed) = importWith({ listOf("a note") }, { listOf("grid") })
+        assertEquals(listOf("a note"), result.getOrThrow())
+        assertFalse(leftBehind)
+        assertEquals(1, refreshed)
     }
 }

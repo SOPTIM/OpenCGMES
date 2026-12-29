@@ -34,12 +34,15 @@ import {
     defaultPrefixDecisions,
     escapeHtml,
     failedFiles,
+    importIntoSession,
     importProgress,
     type ImportJobStatus,
+    isSettled,
     localNameOf,
     normalizeBaseUrl,
     originOf,
     parseTermLink,
+    PartialImportError,
     RDFA_TERM_SCHEME,
     redactSecrets,
     requestSignal,
@@ -714,16 +717,6 @@ async function sendSchemaToRdfArchitect(termIri?: string): Promise<void> {
                 ),
         );
         await extensionContext.workspaceState.update(HANDOFF_KEY, handoff.record);
-        if (!handoff.record.snapshot) {
-            // Into the connected session, which the language server may have found without this
-            // workspace a moment ago: have it look again now rather than after its retry delay.
-            await client
-                .sendRequest("workspace/executeCommand", {
-                    command: "cimvocabcheck.refreshRdfArchitect",
-                    arguments: [],
-                })
-                .catch((err: unknown) => out.appendLine(`Could not refresh the schema: ${err}`));
-        }
         showRdfArchitectPanel(base, handoff.url, true);
         if (handoff.notes.length > 0) {
             vscode.window
@@ -734,29 +727,47 @@ async function sendSchemaToRdfArchitect(termIri?: string): Promise<void> {
                 .then((choice) => choice && out.show(true));
         }
     } catch (err) {
-        if (err instanceof ImportCancelledError) {
-            out.info(`Send Schema to RDFArchitect cancelled: ${err.message}`);
-            vscode.window.showInformationMessage(`CIMNotebook: ${err.message}`);
-            return;
-        }
-        if (err instanceof WorkspaceExistsError) {
-            const show = "Show in RDFArchitect";
-            const choice = await vscode.window.showInformationMessage(
-                `CIMNotebook: RDFArchitect already has workspace "${err.workspace}" in this ` +
-                    "session, so it is not overwritten: edits made there are what validation reads. " +
-                    "To start over from the schema files, delete the workspace in RDFArchitect and " +
-                    "send the schema again.",
-                show,
-            );
-            if (choice === show) {
-                showRdfArchitectPanel(base, workspaceLink(base, err.workspace, termIri), true);
-            }
-            return;
-        }
         const msg = err instanceof Error ? err.message : String(err);
-        out.appendLine(`Send Schema to RDFArchitect failed: ${msg}`);
-        vscode.window.showErrorMessage(`CIMNotebook: Send Schema to RDFArchitect failed: ${msg}`);
+        const partial = err instanceof PartialImportError;
+        const held = partial || err instanceof WorkspaceExistsError ? err.workspace : undefined;
+        const show = "Show in RDFArchitect";
+        const actions = held ? [show] : [];
+        let choice: string | undefined;
+        if ((partial ? err.cause : err) instanceof ImportCancelledError) {
+            out.info(msg);
+            choice = await vscode.window.showInformationMessage(`CIMNotebook: ${msg}`, ...actions);
+        } else if (err instanceof WorkspaceExistsError) {
+            choice = await vscode.window.showInformationMessage(
+                `CIMNotebook: RDFArchitect already has workspace "${err.workspace}" in this ` +
+                    "session, so it is not overwritten: it is what validation reads, with any " +
+                    "edits made there. To start over from the schema files, delete the workspace " +
+                    "in RDFArchitect and send the schema again.",
+                ...actions,
+            );
+        } else {
+            out.appendLine(`Send Schema to RDFArchitect failed: ${msg}`);
+            choice = await vscode.window.showErrorMessage(
+                `CIMNotebook: Send Schema to RDFArchitect failed: ${msg}`,
+                ...actions,
+            );
+        }
+        if (held && choice === show) {
+            showRdfArchitectPanel(base, workspaceLink(base, held, termIri), true);
+        }
     }
+}
+
+/**
+ * Has the language server read RDFArchitect again now rather than after its retry delay: a moment
+ * ago it may have found the connected session without the workspace just imported.
+ */
+async function refreshRdfArchitectSchema(): Promise<void> {
+    await client
+        ?.sendRequest("workspace/executeCommand", {
+            command: "cimvocabcheck.refreshRdfArchitect",
+            arguments: [],
+        })
+        .catch((err: unknown) => out.appendLine(`Could not refresh the schema: ${err}`));
 }
 
 /**
@@ -819,21 +830,29 @@ async function importSchemaAndSnapshot(
     const session = connectedSession?.url === base ? connectedSession.id : undefined;
     const api = new RdfArchitectClient(base, session);
     const workspace = workspaceNameFor(configFile);
-    if (session && (await api.listWorkspaces(token)).includes(workspace)) {
+    if (session && (await api.listWorkspaces({ cancellation: token })).includes(workspace)) {
         throw new WorkspaceExistsError(workspace);
     }
     progress?.report({ message: `Uploading ${schemaFiles.length} schema file(s)…` });
     // The import's files fill the bar; the snapshot that may follow is quick and only gets a line.
     let shown = 0;
-    const notes = await api.importSchemas(workspace, schemaFiles, {
-        cancellation: token,
-        onProgress: (status) => {
-            const { message, fraction } = importProgress(status);
-            const percent = fraction === undefined ? shown : Math.round(fraction * 100);
-            progress?.report({ message, increment: percent - shown });
-            shown = percent;
-        },
-    });
+    const run = () =>
+        api.importSchemas(workspace, schemaFiles, {
+            cancellation: token,
+            onProgress: (status) => {
+                const { message, fraction } = importProgress(status);
+                const percent = fraction === undefined ? shown : Math.round(fraction * 100);
+                progress?.report({ message, increment: percent - shown });
+                shown = percent;
+            },
+        });
+    const notes = session
+        ? await importIntoSession(workspace, {
+              run,
+              listWorkspaces: () => api.listWorkspaces({ timeoutMs: PROBE_TIMEOUT_MS }),
+              refresh: refreshRdfArchitectSchema,
+          })
+        : await run();
     for (const note of notes) {
         out.warn(`RDFArchitect import into "${workspace}": ${note}`);
     }
@@ -1265,7 +1284,7 @@ const IMPORT_TIMEOUT_MS = 10 * 60 * 1000;
 const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** Thrown when the user cancels an import; the schemas imported up to then are kept. */
+/** Thrown when the user cancels an import; RDFArchitect keeps the schemas imported up to then. */
 class ImportCancelledError extends Error {}
 
 /**
@@ -1292,8 +1311,10 @@ class RdfArchitectClient {
     }
 
     /** The workspaces of the session. */
-    async listWorkspaces(cancellation?: Cancellation): Promise<string[]> {
-        const res = await this.request("/workspaces", { method: "GET" }, { cancellation });
+    async listWorkspaces(
+        options: { cancellation?: Cancellation; timeoutMs?: number } = {},
+    ): Promise<string[]> {
+        const res = await this.request("/workspaces", { method: "GET" }, options);
         return workspaceNames(await res.json());
     }
 
@@ -1316,11 +1337,7 @@ class RdfArchitectClient {
         } = {},
     ): Promise<string[]> {
         const cancellation = options.cancellation;
-        const cancelled = () =>
-            new ImportCancelledError(
-                "Sending the schema was cancelled; the files imported so far stay in " +
-                    `RDFArchitect workspace "${workspace}".`,
-            );
+        const cancelled = () => new ImportCancelledError("Sending the schema was cancelled.");
         const form = new FormData();
         for (const file of files) {
             const data = await fs.promises.readFile(file);
@@ -1345,7 +1362,7 @@ class RdfArchitectClient {
                 const status = (await (
                     await this.request(job, { method: "GET" }, { cancellation })
                 ).json()) as ImportJobStatus;
-                settled = ["COMPLETED", "FAILED", "CANCELLED"].includes(status.state);
+                settled = isSettled(status);
                 options.onProgress?.(status);
                 switch (status.state) {
                     case "COMPLETED": {
@@ -1405,8 +1422,25 @@ class RdfArchitectClient {
             // importing into a workspace nobody waits for. Not under the cancellation, which is
             // what got us here, but bounded all the same.
             if (!settled) {
-                await this.request(job, { method: "DELETE" }).catch(() => undefined);
+                await this.cancelImport(job).catch(() => undefined);
             }
+        }
+    }
+
+    /**
+     * Cancels an import job and waits, briefly, for its end: RDFArchitect finishes the file it is at
+     * and only then stores what it has read, so until then nobody can tell what the import left.
+     */
+    private async cancelImport(job: string): Promise<void> {
+        const options = { timeoutMs: PROBE_TIMEOUT_MS };
+        await this.request(job, { method: "DELETE" }, options);
+        const deadline = Date.now() + PROBE_TIMEOUT_MS;
+        while (Date.now() < deadline) {
+            const res = await this.request(job, { method: "GET" }, options);
+            if (isSettled((await res.json()) as ImportJobStatus)) {
+                return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, IMPORT_POLL_INTERVAL_MS));
         }
     }
 

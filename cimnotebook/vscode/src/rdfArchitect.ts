@@ -260,6 +260,11 @@ export function defaultPrefixDecisions(status: ImportJobStatus): string[] {
         });
 }
 
+/** Whether an import job has ended, and so stored whatever it is going to store. */
+export function isSettled(status: ImportJobStatus): boolean {
+    return ["COMPLETED", "FAILED", "CANCELLED"].includes(status.state);
+}
+
 /** The files a finished import could not parse. */
 export function failedFiles(status: ImportJobStatus): string[] {
     return status.outcome?.failedFileNames ?? [];
@@ -278,6 +283,49 @@ export function uncarriedItems(status: ImportJobStatus): string[] {
                     .map((i) => (i.reason ? `${i.resource} (${i.reason})` : i.resource))
                     .join(", ")}`,
         );
+}
+
+/** Thrown when an import into the connected session ended early but left its workspace there. */
+export class PartialImportError extends Error {
+    constructor(
+        readonly workspace: string,
+        cause: unknown,
+    ) {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        super(
+            `${reason.replace(/[.\s]+$/, "")}. The schemas imported so far stay in workspace ` +
+                `"${workspace}": delete it in RDFArchitect before sending the schema again.`,
+            { cause },
+        );
+    }
+}
+
+/**
+ * Runs an import that creates {@code workspace} in the connected session.
+ *
+ * RDFArchitect stores the files it could read even when others failed or the import was cancelled,
+ * and the next send is refused as long as that workspace is there. It creates none when it stored
+ * nothing, so it is asked rather than assumed. However the import ended, the language server reads
+ * that session and has to look again.
+ *
+ * @throws PartialImportError when the import failed or was cancelled and left the workspace behind
+ */
+export async function importIntoSession<T>(
+    workspace: string,
+    steps: {
+        run: () => Promise<T>;
+        listWorkspaces: () => Promise<string[]>;
+        refresh: () => Promise<void>;
+    },
+): Promise<T> {
+    try {
+        return await steps.run();
+    } catch (err) {
+        const held = await steps.listWorkspaces().catch((): string[] => []);
+        throw held.includes(workspace) ? new PartialImportError(workspace, err) : err;
+    } finally {
+        await steps.refresh();
+    }
 }
 
 /**
