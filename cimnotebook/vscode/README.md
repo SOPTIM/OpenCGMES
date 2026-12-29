@@ -63,7 +63,7 @@ The endpoint can be a **local schema file** (`.ttl`, `.rdf`, `.owl` — resolved
 ## Requirements
 
 - **Java 21 or later** must be available on your system. The extension launches the language server as a Java process.
-- **VS Code 1.90** or later.
+- **VS Code 1.91** or later.
 
 ## Quick start
 

@@ -16,7 +16,7 @@ settings, and the server provides every diagnostic, hover, completion, and defin
 
 - **Java 21 or later** on your `PATH` (or configured via `cimnotebook.javaExecutable`). The
   extension launches the language server as a Java process.
-- **VS Code 1.90** or later.
+- **VS Code 1.91** or later.
 
 ## Install
 
