@@ -88,9 +88,13 @@ public final class QueryTemplates {
 
   private static final Pattern VARIABLE = Pattern.compile("[?$]([\\p{L}\\p{N}_]+)");
 
+  /** Whitespace or a comment between the tokens of a declaration. */
+  private static final String GAP = "(?:\\s++|#[^\\n]*+\\n)";
+
   private static final Pattern PROLOGUE =
       Pattern.compile(
-          "(?:PREFIX\\s+[^\\s:]*:\\s*<[^>\\s]*>|BASE\\s*<[^>\\s]*>)", Pattern.CASE_INSENSITIVE);
+          "(?:PREFIX" + GAP + "++[^\\s:]*:" + GAP + "*+<[^>\\s]*>|BASE" + GAP + "*+<[^>\\s]*>)",
+          Pattern.CASE_INSENSITIVE);
 
   private static final Pattern WORD = Pattern.compile("[A-Za-z]+");
 

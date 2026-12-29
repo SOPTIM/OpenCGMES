@@ -118,7 +118,9 @@ public final class TemplateExpansion {
   TemplateExpansion asFragment(int at) {
     ExpansionBuilder out = new ExpansionBuilder();
     out.copySegments(text, segments, 0, at);
-    out.insertAt(FRAGMENT_OPEN, toSource(at, at).start());
+    // Without a body the text may end in a comment, which must not swallow the wrapper.
+    String open = at < text.length() ? FRAGMENT_OPEN : "\n" + FRAGMENT_OPEN;
+    out.insertAt(open, toSource(at, at).start());
     out.copySegments(text, segments, at, text.length());
     out.insertAt(FRAGMENT_CLOSE, source.length());
     return new TemplateExpansion(source, out, problems, expanded, true);

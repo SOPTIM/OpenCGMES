@@ -342,6 +342,31 @@ public class QueryTemplatesTest {
   }
 
   @Test
+  public void aTemplateEndingInACommentAfterItsPrologueIsAValidFragment() {
+    for (String text : new String[] {"# only a comment", "PREFIX ex: <urn:ex#>\n# end"}) {
+      TemplateExpansion expansion = templates().expandTemplateFile(text);
+
+      assertTrue(expansion.fragment());
+      assertNotNull(QueryFactory.create(expansion.text()));
+      int comment = expansion.text().lastIndexOf('#');
+      assertEquals(
+          new SourceRange(comment, text.length(), null),
+          expansion.toSource(comment, text.length()));
+      int wrapper = expansion.text().indexOf("SELECT");
+      assertEquals(text.length(), expansion.toSource(wrapper, wrapper + 6).start());
+    }
+  }
+
+  @Test
+  public void aQueryWithCommentsInItsPrologueIsNotAFragment() {
+    String text =
+        "PREFIX # first\n ex: # namespace\n <urn:ex#> # second\nBASE # base\n <urn:b#>\nASK {}";
+
+    assertFalse(templates().expandTemplateFile(text).fragment());
+    assertTrue(templates().expandTemplateFile("PREFIX ex: <urn:ex#>\n?s ex:p ?o").fragment());
+  }
+
+  @Test
   public void aCompleteQueryIsNotAFragment() {
     String text = "# a query\nPREFIX ex: <http://example.org/>\nselect * where { ?s ex:p ?o }";
 
