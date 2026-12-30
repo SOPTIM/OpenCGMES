@@ -45,8 +45,8 @@ For multiple snapshots, compare each target with the same full base. Each differ
 applied independently. Neither operation modifies its inputs. Keep the base open and unchanged
 while using the restored body's `FastDeltaGraph` view. The generated difference owns its graphs.
 
-- Use distinct model IRIs, the same CIM namespace, the same set of profile identifiers (in any
-  order) and matching modeling authority sets. The authority set can be absent on both sides.
+- Use distinct model IRIs, the same CIM namespace and the same set of profile identifiers (in any
+  order). Both outputs use the target's modeling authority set, even if it changed or is absent.
   Scenario time and version can differ. The operations do not sort or select files.
 - `difference` replaces all original `Model.Supersedes` links with one link to the supplied
   base. For example, if version 3 supersedes version 2 and you compare it with version 1,
@@ -60,12 +60,17 @@ while using the restored body's `FastDeltaGraph` view. The generated difference 
   re-adding a statement, but rejects additions still present after removals. A reference can
   remain when its object moves to another file, for example to a boundary model. The converter
   does not check where references resolve.
+- Use a base graph with RDF term equality, as returned by `CimXmlParser`. If a Jena graph
+  compares literals by value, `apply` can reject a lexical change such as `1.0` to `1.00`.
 - Invalid changes raise `IllegalArgumentException` with the model identifier and reason.
   Anonymous nested values, untyped or multiply typed full-model objects and literals whose
   datatype the registry cannot restore are unsupported. An empty XML element yields an empty
   string, even for a property such as `Model.version`. Resource values must survive parsing as
   absolute IRIs. Invalid values raise an error naming the property; whitespace is never trimmed.
   These checks do not validate the exchange rules of a particular recipient.
+
+Declare namespaces on the root `rdf:RDF` element: a namespace declared only on an inner
+element can pass conversion but fail when the writer needs its prefix.
 
 ## Structure
 

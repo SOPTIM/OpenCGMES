@@ -31,7 +31,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.apache.jena.datatypes.RDFDatatype;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
 import org.apache.jena.graph.Graph;
@@ -48,7 +47,7 @@ import org.apache.jena.vocabulary.RDF;
 
 /**
  * Converts between full and difference datasets with a single full model as their common base.
- * Both inputs must use the same CIM namespace, profiles and modeling authority set. The result
+ * Both inputs must use the same CIM namespace and profiles. The result
  * retains the second model's identity and metadata, sets Model.Supersedes to the base IRI and
  * updates Model.created to the current UTC time. Anonymous values are unsupported.
  */
@@ -56,8 +55,6 @@ public final class CimDifferenceModels {
   private static final Node TYPE = RDF.type.asNode();
   private static final Node CREATED = NodeFactory.createURI(CimHeaderVocabulary.NS_MD
       + "Model.created");
-  private static final Node AUTHORITY = NodeFactory.createURI(CimHeaderVocabulary.NS_MD
-      + "Model.modelingAuthoritySet");
   private static final Set<Node> CONTAINERS = Set.of(
       CimHeaderVocabulary.GRAPH_PRECONDITIONS, CimHeaderVocabulary.GRAPH_FORWARD_DIFFERENCES,
       CimHeaderVocabulary.GRAPH_REVERSE_DIFFERENCES);
@@ -100,13 +97,20 @@ public final class CimDifferenceModels {
 
   private static Graph minus(Graph left, Graph right) {
     var result = GraphFactory.createGraphMem();
-    left.stream().filter(t -> !right.contains(t)).forEach(result::add);
+    left.stream().filter(t -> !containsExact(right, t)).forEach(result::add);
     return result;
+  }
+
+  // Some Jena graphs match literals by value, even for a fully bound pattern.
+  private static boolean containsExact(Graph graph, Triple t) {
+    return graph.stream(t.getSubject(), t.getPredicate(), t.getObject()).anyMatch(t::equals);
   }
 
   /**
    * Applies one difference to its declared base, checking preconditions and changes first.
    * Neither input is modified. Keep the base open and unchanged while using the result.
+   * Use a base graph with RDF term equality, as returned by the CIMXML parser. A graph
+   * comparing literals by value can cause the delta view to reject a lexical-only change.
    *
    * @param base reference full model
    * @param difference difference model whose sole predecessor is the base
@@ -129,13 +133,13 @@ public final class CimDifferenceModels {
     });
     orEmpty(difference.getPreconditions()).stream().forEach(t -> {
       validateStatement(model, t, properties);
-      if (!original.contains(t)) {
+      if (!containsExact(original, t)) {
         throw invalid(model, "missing precondition: " + t);
       }
     });
     orEmpty(difference.getReverseDifferences()).stream().forEach(t -> {
       validateStatement(model, t, properties);
-      if (!original.contains(t)) {
+      if (!containsExact(original, t)) {
         throw invalid(model, "removal absent from base: " + t);
       }
       body.delete(t);
@@ -167,19 +171,11 @@ public final class CimDifferenceModels {
     if (!source.getProfiles().equals(target.getProfiles())) {
       throw invalid(id, "profiles differ from base");
     }
-    if (!authorities(source).equals(authorities(target))) {
-      throw invalid(id, "modeling authority set differs from base");
-    }
     var parents = target.getSupersedes();
     if (type.equals(TYPE_DIFFERENCE_MODEL) && !parents.equals(Set.of(source.getModel()))) {
       throw invalid(id, "expected only Model.Supersedes " + source.getModel() + ", got " + parents);
     }
     return target;
-  }
-
-  private static Set<Node> authorities(CimModelHeader header) {
-    return header.stream(header.getModel(), AUTHORITY, Node.ANY)
-        .map(Triple::getObject).collect(Collectors.toSet());
   }
 
   private CimModelHeader validateHeader(CimDatasetGraph dataset, Node expected) {
@@ -240,8 +236,12 @@ public final class CimDifferenceModels {
     if (value.isURI()) {
       // Text mapped to xsd:anyURI bypasses the parser's rdf:resource IRI checks on input.
       try {
-        if (IRIx.create(value.getURI()).isRelative()) {
+        var iri = IRIx.create(value.getURI());
+        if (iri.isRelative()) {
           throw invalid(model, "relative IRI for " + t.getPredicate() + ": " + value);
+        }
+        if (!iri.resolve(value.getURI()).str().equals(value.getURI())) {
+          throw invalid(model, "IRI changes on resolution for " + t.getPredicate() + ": " + value);
         }
       } catch (IRIException e) {
         throw invalid(model, "invalid IRI for " + t.getPredicate() + ": " + e.getMessage());
@@ -289,7 +289,7 @@ public final class CimDifferenceModels {
         if (!prefixes.getMapping().containsValue(namespace)) {
           String name = prefix;
           for (int i = 1; prefixes.containsPrefix(name); i++) {
-            name = prefix + i;
+            name = (prefix.isEmpty() ? "ns" : prefix) + i;
           }
           prefixes.add(name, namespace);
         }

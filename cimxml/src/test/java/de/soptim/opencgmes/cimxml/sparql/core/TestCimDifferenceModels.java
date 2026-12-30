@@ -20,6 +20,7 @@ package de.soptim.opencgmes.cimxml.sparql.core;
 
 import static de.soptim.opencgmes.cimxml.CimHeaderVocabulary.NS_MD;
 import static de.soptim.opencgmes.cimxml.CimHeaderVocabulary.PREDICATE_SUPERSEDES;
+import static de.soptim.opencgmes.cimxml.CimHeaderVocabulary.TYPE_FULL_MODEL;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
@@ -40,6 +41,7 @@ import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
+import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
 import org.apache.jena.riot.system.ErrorHandlerFactory;
@@ -299,14 +301,16 @@ public class TestCimDifferenceModels {
     var delta = roundTrip(parse(xml), parse(xml.replace(BASE, TARGET).replace("/one#", "/two#")));
     assertEquals(1, delta.getReverseDifferences().size());
     assertEquals(1, delta.getForwardDifferences().size());
+    var defaults = xml.replace("xmlns:ext=", "xmlns=").replace("ext:code", "code");
+    roundTrip(parse(defaults), parse(defaults.replace(BASE, TARGET).replace("/one#", "/two#")));
   }
 
   @Test
   public void rejectsIncompatibleHeadersAndLossyBodies() {
     var base = full(BASE, PROFILE, "");
     rejects("profiles", () -> models.difference(base, full(TARGET, PROFILE.replace("EQ", "SSH"), "")));
-    var mas = "<md:Model.modelingAuthoritySet>http://example.org</md:Model.modelingAuthoritySet>";
-    rejects("authority", () -> models.difference(base, full(TARGET, PROFILE + mas, "")));
+    var duplicate = full(TARGET, PROFILE, "");
+    rejects("same model ID", () -> models.difference(duplicate, full(TARGET, PROFILE, "")));
     var nested = full(TARGET, PROFILE, """
         <cim:Breaker rdf:ID="%s"><cim:Breaker.value><cim:Compound/></cim:Breaker.value></cim:Breaker>
         """.formatted(OBJECT));
@@ -320,6 +324,23 @@ public class TestCimDifferenceModels {
         </cim:Breaker>
         """.formatted(OBJECT));
     rejects("datatype", () -> models.difference(base, typed));
+  }
+
+  @Test
+  public void rejectsLossyResourceAndLanguageValues() {
+    var base = full(BASE, PROFILE, "");
+    var target = full(TARGET, PROFILE, "<cim:Breaker rdf:ID=\"" + OBJECT + "\"/>");
+    var graph = target.getBody();
+    var subject = graph.stream().findFirst().orElseThrow().getSubject();
+    var property = NodeFactory.createURI(CIM + "IdentifiedObject.name");
+    graph.add(subject, property, NodeFactory.createURI("relative"));
+    rejects("relative IRI", () -> models.difference(base, target));
+    graph.remove(subject, property, Node.ANY);
+    graph.add(subject, property, NodeFactory.createURI("http://example.org/a/../b"));
+    rejects("IRI changes on resolution", () -> models.difference(base, target));
+    graph.remove(subject, property, Node.ANY);
+    graph.add(subject, property, NodeFactory.createLiteralLang("name", "en"));
+    rejects("datatype", () -> models.difference(base, target));
   }
 
   @Test
@@ -413,12 +434,53 @@ public class TestCimDifferenceModels {
           </cim:EnergyConsumer>
         </rdf:RDF>
         """.formatted(NS_MD, BASE, OBJECT);
-    var delta = roundTrip(parse(xml), parse(xml.replace(BASE, TARGET).replace(">1.0<", ">1.00<")));
+    var base = parse(xml);
+    var target = parse(xml.replace(BASE, TARGET).replace(">1.0<", ">1.00<"));
+    var delta = roundTrip(base, target);
     assertEquals(1, delta.getReverseDifferences().size());
     assertEquals(1, delta.getForwardDifferences().size());
     var value = delta.getForwardDifferences().stream().findFirst().orElseThrow().getObject();
     assertEquals("1.00", value.getLiteralLexicalForm());
     assertEquals("http://www.w3.org/2001/XMLSchema#float", value.getLiteralDatatypeURI());
+
+    var byValue = withValueEquality(base);
+    var change = models.difference(byValue, withValueEquality(target));
+    assertGraph(delta.getForwardDifferences(), change.getForwardDifferences());
+    assertGraph(delta.getReverseDifferences(), change.getReverseDifferences());
+    rejects("addition", () -> models.apply(byValue, change));
+    var added = change.getForwardDifferences().stream().findFirst().orElseThrow();
+    change.getPreconditions().add(added);
+    rejects("precondition", () -> models.apply(byValue, change));
+    change.getPreconditions().clear();
+    change.getReverseDifferences().add(added);
+    rejects("removal", () -> models.apply(byValue, change));
+  }
+
+  private static CimDatasetGraph withValueEquality(CimDatasetGraph input) {
+    var body = ModelFactory.createDefaultModel().getGraph();
+    input.getBody().stream().forEach(body::add);
+    var result = new LinkedCimDatasetGraph(body);
+    result.addGraph(TYPE_FULL_MODEL, input.getModelHeader());
+    return result;
+  }
+
+  @Test
+  public void portheimRevisionKeepsTheNewAuthoritySet() throws IOException {
+    var grid = Path.of("../cimxml-cli/testing/entsoe/ReliCapGrid/Instance");
+    assumeTrue(Files.isDirectory(grid));
+    registerHeader();
+    parser.parseAndRegisterCimProfile(PROFILES.resolve(
+        "cgmes3.0/CGMES/RDFS/61970-600-2_SteadyStateHypothesis-AP-Voc-RDFS2020.rdf"));
+    var base = parser.parseCimModel(grid.resolve(
+        "Portheim/Grid/cimxml/20241223T0642Z_2D_Portheim_SSH_1.xml"));
+    var target = parser.parseCimModel(grid.resolve(
+        "Jotunheim/ChangeSet/cimxml/20241223T0642Z_2D_Portheim_SSH_2.xml"));
+    var delta = roundTrip(base, target);
+    assertTrue(delta.getForwardDifferences().isEmpty());
+    assertEquals(2, delta.getReverseDifferences().size());
+    assertTrue(delta.getModelHeader().contains(Node.ANY,
+        NodeFactory.createURI(NS_MD + "Model.modelingAuthoritySet"),
+        NodeFactory.createURI("http://portheim.ph/CGMES")));
   }
 
   @Test
