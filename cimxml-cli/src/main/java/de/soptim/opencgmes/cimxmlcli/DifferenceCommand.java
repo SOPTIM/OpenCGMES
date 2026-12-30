@@ -78,12 +78,12 @@ final class DifferenceCommand implements Callable<Integer> {
 
   @Option(
       names = {"-q", "--quiet"},
-      description = "Only print errors.")
+      description = "Only print errors. Hides warnings about replaced predecessor links.")
   private boolean quiet;
 
   @Option(
       names = {"-v", "--verbose"},
-      description = "Also print warnings and stack traces.")
+      description = "Also print individual parser warnings and stack traces.")
   private boolean verbose;
 
   private final boolean create;

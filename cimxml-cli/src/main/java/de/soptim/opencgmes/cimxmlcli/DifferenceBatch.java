@@ -25,6 +25,7 @@ import de.soptim.opencgmes.cimxml.sparql.core.CimDifferenceModels;
 import de.soptim.opencgmes.cimxml.writer.CimXmlWriter;
 import de.soptim.opencgmes.cimxmlcli.model.CimXmlModelReader;
 import de.soptim.opencgmes.cimxmlcli.model.CountingErrorHandler;
+import de.soptim.opencgmes.cimxmlcli.model.ParsedModel;
 import de.soptim.opencgmes.cimxmlcli.progress.ProgressListener;
 import de.soptim.opencgmes.cimxmlcli.schema.CimXmlSchemaLoader;
 import de.soptim.opencgmes.cimxmlcli.source.FileTreeSourceIterator;
@@ -44,6 +45,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 import org.apache.jena.graph.Node;
 
@@ -78,18 +80,20 @@ final class DifferenceBatch {
       throw new ConversionException(problems);
     }
     var base = read(basePath, true);
-    var names = new ArrayList<String>();
+    var names = new CopyOnWriteArrayList<String>();
     var parent =
         Objects.requireNonNull(output.toAbsolutePath().getParent(), "output must not be a root");
     Files.createDirectories(parent);
     // The move preserves permissions. Use normal directory defaults, not owner-only temp mode.
     var stage = Files.createDirectory(parent.resolve(".cimxml-" + UUID.randomUUID()));
-    boolean published = false;
+    // finally does not run on Ctrl+C or docker stop
+    var cleanup = new Thread(() -> discard(stage, names), "cimxml-difference-cleanup");
     try {
+      Runtime.getRuntime().addShutdownHook(cleanup);
       if (create) {
         var name = Objects.requireNonNull(basePath.getFileName()).toString();
         names.add(name);
-        Files.copy(basePath, stage.resolve(name));
+        copyBase(basePath, stage.resolve(name));
       }
       for (var input : inputs) {
         var name = outputName(Objects.requireNonNull(input.getFileName()).toString());
@@ -100,22 +104,52 @@ final class DifferenceBatch {
         convertOne(base, basePath, input, stage.resolve(name));
       }
       // Move siblings without REPLACE_EXISTING: a destination created during the run must win.
-      Files.move(stage, output);
-      published = true;
+      synchronized (this) {
+        Files.move(stage, output);
+      }
       return names;
     } finally {
-      if (!published) {
-        for (var name : names) {
-          Files.deleteIfExists(stage.resolve(name));
-        }
-        Files.deleteIfExists(stage);
+      discard(stage, names);
+      try {
+        Runtime.getRuntime().removeShutdownHook(cleanup);
+      } catch (IllegalStateException ignored) {
+        // The JVM is already shutting down
       }
+    }
+  }
+
+  /**
+   * Deletes the staged files unless they are published. Writing and publishing hold the same lock,
+   * so an interrupted run can neither publish a partial batch nor write after the deletion.
+   */
+  private synchronized void discard(Path stage, List<String> names) {
+    if (Files.notExists(stage)) {
+      return;
+    }
+    try {
+      for (var name : names) {
+        Files.deleteIfExists(stage.resolve(name));
+      }
+      Files.delete(stage);
+    } catch (IOException e) {
+      // Thrown from here, it would replace the error that stopped the batch
+      progress.warning(Problem.of(stage.toString(), "cannot delete: " + Exceptions.reason(e)));
+    }
+  }
+
+  /** Copies only the content, so that the copy gets the same permissions as the other files. */
+  private synchronized void copyBase(Path base, Path copy) throws SourceException {
+    try (var out = Files.newOutputStream(copy)) {
+      Files.copy(base, out);
+    } catch (IOException e) {
+      throw new SourceException(
+          Problem.of(base.toString(), "cannot copy to the output: " + Exceptions.reason(e)), e);
     }
   }
 
   private CimDatasetGraph read(Path file, boolean full) throws SourceException {
     final var start = System.nanoTime();
-    var model = reader.read(FileTreeSourceIterator.file(file));
+    var model = parse(file);
     var data = model.dataset();
     if (full ? !data.isFullModel() : !data.isDifferenceModel()) {
       throw new SourceException(
@@ -140,48 +174,75 @@ final class DifferenceBatch {
     return data;
   }
 
+  private ParsedModel parse(Path file) throws SourceException {
+    try {
+      return reader.read(FileTreeSourceIterator.file(file));
+    } catch (RuntimeException e) {
+      var outOfMemory = Exceptions.findCause(e, OutOfMemoryError.class);
+      if (outOfMemory.isPresent()) {
+        throw outOfMemory.get();
+      }
+      // For example invalid UTF-8, which the XML parser reports without the file
+      throw new SourceException(Problem.of(file.toString(), "cannot read: " + e.getMessage()), e);
+    }
+  }
+
   private void convertOne(CimDatasetGraph base, Path basePath, Path input, Path file)
       throws SourceException {
     var model = read(input, create);
+    var baseId = base.getModelHeader().getModel();
+    CimDatasetGraph result;
     try {
-      var result = create ? converter.difference(base, model) : converter.apply(base, model);
-      if (create) {
-        var baseId = base.getModelHeader().getModel();
-        var replaced =
-            model.getModelHeader().getSupersedes().stream()
-                .filter(id -> !baseId.equals(id))
-                .map(Node::toString)
-                .sorted()
-                .collect(Collectors.joining(", "));
-        if (!replaced.isEmpty()) {
-          progress.warning(
-              Problem.of(
-                  input.toString(), "replacing Model.Supersedes " + replaced + " with " + baseId));
-        }
-      }
-      new CimXmlWriter()
-          .writeRdfIdAwareCimModel(file, result, false, parser.getCimProfileRegistry());
-    } catch (IOException e) {
-      throw new SourceException(
-          Problem.of(
-              input.toString(), "cannot write " + file.getFileName() + ": " + Exceptions.reason(e)),
-          e);
+      result = create ? converter.difference(base, model) : converter.apply(base, model);
     } catch (RuntimeException e) {
+      var reason = String.valueOf(e.getMessage());
+      // The converter starts its message with the ID of the faulty model
+      if (reason.startsWith("Model " + baseId + ":")) {
+        throw new SourceException(Problem.of(basePath.toString(), reason), e);
+      }
+      var action = create ? "cannot compare with " : "cannot apply to ";
+      throw new SourceException(Problem.of(input.toString(), action + basePath + ": " + reason), e);
+    }
+    if (create) {
+      var replaced =
+          model.getModelHeader().getSupersedes().stream()
+              .filter(id -> !baseId.equals(id))
+              .map(Node::toString)
+              .sorted()
+              .collect(Collectors.joining(", "));
+      if (!replaced.isEmpty()) {
+        progress.warning(
+            Problem.of(
+                input.toString(), "replacing Model.Supersedes " + replaced + " with " + baseId));
+      }
+    }
+    write(result, input, file);
+  }
+
+  private synchronized void write(CimDatasetGraph model, Path input, Path file)
+      throws SourceException {
+    try {
+      new CimXmlWriter()
+          .writeRdfIdAwareCimModel(file, model, false, parser.getCimProfileRegistry());
+    } catch (IOException | RuntimeException e) {
+      // The writer wraps I/O errors such as a full disk without keeping them as cause
+      var reason = e instanceof IOException io ? Exceptions.reason(io) : e.getMessage();
       throw new SourceException(
-          Problem.of(input.toString(), "against " + basePath + ": " + e.getMessage()), e);
+          Problem.of(input.toString(), "cannot write " + file.getFileName() + ": " + reason), e);
     }
   }
 
   private String outputName(String name) {
     var stem = name.substring(0, name.length() - 4);
+    var extension = name.substring(stem.length());
     if (create) {
-      var eq = stem.replaceFirst("(?i)_EQ_(\\d+)$", "_EQDIFF_$1");
-      return stem.equals(eq) ? stem + ".diff.xml" : eq + ".xml";
+      var eq = stem.replaceFirst("(?i)(_EQ)(_\\d+)$", "$1DIFF$2");
+      return stem.equals(eq) ? stem + ".diff" + extension : eq + extension;
     }
     if (stem.toLowerCase(Locale.ROOT).endsWith(".diff")) {
-      return stem.substring(0, stem.length() - 5) + ".xml";
+      return stem.substring(0, stem.length() - 5) + extension;
     }
-    var eq = stem.replaceFirst("(?i)_EQDIFF_(\\d+)$", "_EQ_$1");
-    return stem.equals(eq) ? stem + ".full.xml" : eq + ".xml";
+    var eq = stem.replaceFirst("(?i)(_EQ)DIFF(_\\d+)$", "$1$2");
+    return stem.equals(eq) ? stem + ".full" + extension : eq + extension;
   }
 }

@@ -27,9 +27,11 @@ import de.soptim.opencgmes.cimxml.parser.CimXmlParser;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.jena.riot.system.ErrorHandlerFactory;
@@ -119,6 +121,56 @@ public class DifferenceCommandTest {
   }
 
   @Test
+  public void mainSelectsCommandByFirstArgument() throws Exception {
+    assertEquals(DIFF, versionedName(DIFF, "--version"));
+    assertEquals(FULL, versionedName(FULL, "--version"));
+    assertEquals("cimxml2jsonld", versionedName("--version"));
+  }
+
+  private String versionedName(String... args) throws Exception {
+    var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    var classPath = System.getProperty("java.class.path");
+    var line = new ArrayList<>(List.of(java, "-cp", classPath, Main.class.getName()));
+    line.addAll(List.of(args));
+    var log = tmp.newFile().toPath();
+    var process =
+        new ProcessBuilder(line).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    int status = process.waitFor();
+    var printed = Files.readString(log);
+    assertEquals(printed, 0, status);
+    return printed.split(" ", 2)[0];
+  }
+
+  @Test
+  public void outputNamesLeadBackToTheOriginal() throws IOException {
+    var upper = Files.move(third, third.resolveSibling("Revision 3.XML"));
+    var lower = Files.move(second, second.resolveSibling("area_eq_002.xml"));
+    convert(0, DIFF, send, base, upper, lower);
+    var external = send.resolve("external.xml");
+    Files.move(send.resolve("Revision 3.diff.XML"), external);
+    convert(0, FULL, restored, base, external, send.resolve("area_eqDIFF_002.xml"));
+    assertTrue(Files.exists(restored.resolve("external.full.xml")));
+    assertTrue(Files.exists(restored.resolve("area_eq_002.xml")));
+    Files.move(external, send.resolve("Revision 3.diff.XML"));
+    var again = restored.resolveSibling("again");
+    convert(0, FULL, again, base, send.resolve("Revision 3.diff.XML"));
+    assertTrue(Files.exists(again.resolve("Revision 3.XML")));
+  }
+
+  @Test
+  public void namesTheFaultyFile() throws IOException {
+    var xml = Files.readString(second).replace("Line A", "Straße");
+    TestData.write(second, xml.getBytes(StandardCharsets.ISO_8859_1));
+    convert(1, DIFF, send, base, third, second);
+    assertTrue(err.toString(), err.toString().contains(second + ": cannot read: Invalid UTF-8"));
+
+    var twoTypes = "<cim:Bay rdf:about=\"#_26d998ba-5218-5f6c-be6f-bd3aaaa4de61\"/></rdf:RDF>";
+    TestData.write(base, Files.readString(base).replace("</rdf:RDF>", twoTypes));
+    convert(1, DIFF, send, base, third);
+    assertTrue(err.toString(), err.toString().contains("nothing was written: " + base + ": Model"));
+  }
+
+  @Test
   public void restoresBothTargetsIndependentlyAndReportsReplacedLink() throws IOException {
     convert(0, DIFF, send, base, second, third);
     assertTrue(
@@ -148,14 +200,18 @@ public class DifferenceCommandTest {
   }
 
   @Test
-  public void publishedDirectoriesUseNormalPermissions() throws IOException {
+  public void publishedOutputUsesNormalPermissions() throws IOException {
     var sibling = Files.createDirectory(send.resolveSibling("ordinary"));
     Assume.assumeTrue(Files.getFileAttributeView(sibling, PosixFileAttributeView.class) != null);
+    Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("r--------"));
     convert(0, DIFF, send, base, second);
     convert(0, FULL, restored, base, send.resolve("area_EQDIFF_002.xml"));
     var expected = Files.getPosixFilePermissions(sibling);
     assertEquals(expected, Files.getPosixFilePermissions(send));
     assertEquals(expected, Files.getPosixFilePermissions(restored));
+    assertEquals(
+        Files.getPosixFilePermissions(send.resolve("area_EQDIFF_002.xml")),
+        Files.getPosixFilePermissions(send.resolve(base.getFileName())));
   }
 
   @Test
