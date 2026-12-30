@@ -17,6 +17,13 @@
       "enabled": false
     },
     {
+      "description": "cimvocabcheck-ci tests the Python binding on 3.10, the oldest version in its requires-python — never update that step",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["python"],
+      "matchCurrentValue": "3.10",
+      "enabled": false
+    },
+    {
       "description": "Group updates per project — one non-major and one major PR each",
       "matchFileNames": ["cimxml/**"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],

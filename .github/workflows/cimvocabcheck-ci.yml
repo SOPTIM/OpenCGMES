@@ -255,9 +255,10 @@ jobs:
             exit 1
           fi
 
-      # The run above only proves 3.13; this is the floor the package claims in requires-python.
-      # No engine here (what differs between interpreters is the wrapper, not the engine) and the
-      # container fallback is taken out of the way so the step cannot start pulling an image.
+      # The run above only proves the newest Python; this is the floor the package claims in
+      # requires-python. No engine here (what differs between interpreters is the wrapper, not the
+      # engine) and the container fallback is taken out of the way so the step cannot start pulling
+      # an image.
       - name: Setup the oldest supported Python
         if: runner.os == 'Linux'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
