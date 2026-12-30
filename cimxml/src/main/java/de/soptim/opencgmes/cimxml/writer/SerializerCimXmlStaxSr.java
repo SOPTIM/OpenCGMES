@@ -18,6 +18,8 @@
 
 package de.soptim.opencgmes.cimxml.writer;
 
+import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
+import de.soptim.opencgmes.cimxml.graph.CimModelHeader;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistry;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistry.TypeInfo;
 import de.soptim.opencgmes.cimxml.sparql.core.CimDatasetGraph;
@@ -25,6 +27,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import org.apache.jena.graph.Graph;
@@ -41,6 +44,9 @@ class SerializerCimXmlStaxSr {
   private static final String differenceModelNamespaceUri = "http://iec.ch/TC57/61970-552/DifferenceModel/1#";
   private static final String xmlNS = "http://www.w3.org/XML/1998/namespace";
   private static final String baseUri = "urn:uuid:";
+  // Only these IRIs round-trip through CIMXML's _uuid and #_uuid shorthand.
+  private static final Pattern UUID_IRI = Pattern.compile(
+      "urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
   private static final String cimxmlStandard = "iec61970-552";
   private static final String cimxmlVersionString = "version=\"2.0\"";
@@ -186,9 +192,9 @@ class SerializerCimXmlStaxSr {
         warn("The type URI " + typeNode.getURI() + " was not found in the CimProfileRegistry."
             + " Instances of this type will be printed as rdf:about.");
         typesNotFound.add(typeNode);
-      } else if (!typeInfo.isDescription() && subjectNode.getURI().startsWith(baseUri)) {
+      } else if (!typeInfo.isDescription() && UUID_IRI.matcher(subjectNode.getURI()).matches()) {
         xmlStreamWriter.writeAttribute(
-            rdfUri, id, replaceUrnUuidWithUnderscore(subjectNode.getURI()));
+            rdfUri, id, "_" + subjectNode.getURI().substring(baseUri.length()));
         return;
       }
     }
@@ -236,15 +242,27 @@ class SerializerCimXmlStaxSr {
                 .getLiteralLexicalForm()); // Section 7.2.3.8 Literal-Property element
         case COMPOUND_PROPERTY -> writeCompoundElement(
             propertyTriple.getObject()); // Section 7.2.3.9 Compound-Property element
-        case RESOURCE_PROPERTY -> xmlStreamWriter.writeAttribute(rdfUri, "resource",
-            replaceUrnUuidWithHash(
-                propertyTriple.getObject().getURI())); // Section 7.2.3.10 Resource-Property element
+        case RESOURCE_PROPERTY -> writeResourceProperty(propertyTriple);
         default ->
             error("Unexpected property type: " + getPropertyType(propertyTriple.getObject()));
       }
       xmlStreamWriter.writeEndElement();
     } catch (XMLStreamException e) {
       error(e.getMessage());
+    }
+  }
+
+  private void writeResourceProperty(Triple property) throws XMLStreamException {
+    var uri = property.getObject().getURI();
+    var predicate = property.getPredicate();
+    if (!(currentGraph instanceof CimModelHeader)) {
+      xmlStreamWriter.writeAttribute(rdfUri, "resource", replaceUrnUuidWithHash(uri));
+    } else if (CimHeaderVocabulary.PREDICATE_PROFILE.equals(predicate)
+        || predicate.getURI().equals(cimModelDescriptionUri + "Model.modelingAuthoritySet")) {
+      // The header profile maps these text attributes to IRI nodes on input.
+      xmlStreamWriter.writeCharacters(uri);
+    } else {
+      xmlStreamWriter.writeAttribute(rdfUri, "resource", uri);
     }
   }
 
@@ -328,11 +346,7 @@ class SerializerCimXmlStaxSr {
   }
 
   private static String replaceUrnUuidWithHash(String uri) {
-    return uri.replace(baseUri, "#_");
-  }
-
-  private static String replaceUrnUuidWithUnderscore(String uri) {
-    return uri.replace(baseUri, "_");
+    return UUID_IRI.matcher(uri).matches() ? "#_" + uri.substring(baseUri.length()) : uri;
   }
 
   private void warn(String message) {

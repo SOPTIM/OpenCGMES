@@ -39,7 +39,7 @@ import org.codehaus.stax2.XMLStreamWriter2;
  * unique to CIMXML such as:
  *
  * <ul>
- *   <li>Replacing urn:uuid: with underscores</li>
+ *   <li>Shortening canonical UUIDs in the body and preserving full header references</li>
  *   <li>Removing datatype information from the output file</li>
  *   <li>Support for FullModel and DifferenceModel structures</li>
  * </ul>

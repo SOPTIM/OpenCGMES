@@ -76,5 +76,6 @@ if (diffModel.isDifferenceModel()) {
 }
 ```
 
-The [Difference models](/cimxml/difference-models) page explains the structure and the application
-algorithm, including how preconditions are validated.
+For a complete dataset with a header, call `apply(base, difference)` on a `CimDifferenceModels` instance.
+The [difference models example](/cimxml/difference-models) shows how to generate a difference
+from two full models, write it and recover the target.

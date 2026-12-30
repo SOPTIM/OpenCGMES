@@ -95,10 +95,12 @@ the library's own `fullModelToSingleGraph` test.
 
 ## Difference-model assertions
 
-To exercise difference handling, parse a base full model and a difference model, then assert on the
-applied result. The library's `differenceModelToFullModel` test demonstrates the full pattern —
-asserting that unchanged elements remain, updated properties take their new value, added elements
-appear, and removed elements are gone — using `Graph#contains(...)` on the resulting graph. See
+`TestCimDifferenceModels` exercises the complete round trip. It writes and reparses the difference,
+applies it to the base, then writes and reparses the restored full model. Compare exact body
+triples and check the header separately: type, creation time and predecessor have their own rules.
+
+The body-only `differenceModelToFullModel` test uses `Graph#contains(...)` to check unchanged
+elements, updated properties, additions and removals. See
 [Difference models](/cimxml/difference-models) for the structure and validation rules.
 
 :::tip Validate your queries too
