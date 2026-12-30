@@ -161,7 +161,7 @@ public final class Cimxml2JsonLdCommand implements Callable<Integer> {
   }
 
   /** Diagnostics: WARN by default, ERROR when quiet; verbose adds INFO and our own DEBUG. */
-  private static void configureLogging(Verbosity verbosity) {
+  static void configureLogging(Verbosity verbosity) {
     if (verbosity == Verbosity.VERBOSE) {
       // Jena's DEBUG output (locks, location mapping) would drown everything else
       Configurator.setRootLevel(Level.INFO);

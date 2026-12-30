@@ -13,7 +13,7 @@ OpenCGMES is a single Git repository that ships four independent products — [C
 | --- | --- | --- | --- |
 | **CIMXML** | IEC 61970-552 CIMXML parser library (Apache Jena) | `cimxml/` | Maven |
 | **CIMVocabCheck** | Static SPARQL/SHACL validation: library, CLI, and the **CIMLangServer** LSP | `cimvocabcheck/core`, `cimvocabcheck/cli`, `cimvocabcheck/lsp` | Maven |
-| **cimxml2jsonld** | CLI converting the CIMXML files of one IGM into a JSON-LD dataset | `cimxml-cli/` | Maven |
+| **cimxml2jsonld** | CLI converting the CIMXML files of one IGM into a JSON-LD dataset; also contains [cimxml2diff and cimxml2full](/cimxml-cli/differences) | `cimxml-cli/` | Maven |
 | **CIMNotebook** | Editor integrations: a VS Code extension and an IntelliJ plugin | `cimnotebook/vscode`, `cimnotebook/intellij` | npm / Gradle |
 
 The products are layered: CIMVocabCheck and cimxml2jsonld build on CIMXML's profile-aware RDF foundation, and CIMNotebook bundles the CIMVocabCheck language server (`cimvocabcheck-lsp.jar`) inside each editor integration.

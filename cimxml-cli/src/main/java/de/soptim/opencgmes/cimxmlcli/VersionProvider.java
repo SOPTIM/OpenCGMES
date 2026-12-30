@@ -22,15 +22,19 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Properties;
 import picocli.CommandLine.IVersionProvider;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Spec;
 
 /** Provides the tool version from {@code version.properties}, filtered by the Maven build. */
 public final class VersionProvider implements IVersionProvider {
 
   private static final String RESOURCE = "/version.properties";
 
+  @Spec private CommandSpec spec;
+
   @Override
   public String[] getVersion() {
-    return new String[] {"cimxml2jsonld " + version()};
+    return new String[] {spec.name() + " " + version()};
   }
 
   /** Returns the version of this tool, or {@code "unknown"} if it cannot be determined. */

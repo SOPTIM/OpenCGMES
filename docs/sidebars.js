@@ -42,6 +42,7 @@ const sidebars = {
   cimxmlCliSidebar: [
     'cimxml-cli/overview',
     'cimxml-cli/usage',
+    'cimxml-cli/differences',
     'cimxml-cli/input',
   ],
 

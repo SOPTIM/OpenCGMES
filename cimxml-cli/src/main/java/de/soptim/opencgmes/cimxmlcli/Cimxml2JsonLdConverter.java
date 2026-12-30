@@ -29,6 +29,7 @@ import de.soptim.opencgmes.cimxmlcli.output.OutputTarget;
 import de.soptim.opencgmes.cimxmlcli.progress.ProgressListener;
 import de.soptim.opencgmes.cimxmlcli.schema.CimXmlSchemaLoader;
 import de.soptim.opencgmes.cimxmlcli.schema.LoadedSchema;
+import de.soptim.opencgmes.cimxmlcli.schema.SchemaRegistration;
 import de.soptim.opencgmes.cimxmlcli.source.CimSource;
 import de.soptim.opencgmes.cimxmlcli.source.FileTreeSourceProvider;
 import de.soptim.opencgmes.cimxmlcli.source.SourceException;
@@ -155,22 +156,8 @@ public final class Cimxml2JsonLdConverter {
     }
     used = true;
     final var problems = new ArrayList<Problem>();
-    // Parse all RDFS before registering, so duplicates can be resolved
-    final var loaded = new ArrayList<LoadedSchema>();
-    progress.schemaReadingStarted(schemaFolder);
-    readAll(
-        schemaSources,
-        schemaFolder,
-        ".rdf",
-        problems,
-        (index, source) -> {
-          final var schema = schemaLoader.load(source);
-          loaded.add(schema);
-          progress.schemaLoaded(index, schema);
-        });
-    final var registration = schemaLoader.registerAll(loaded);
-    problems.addAll(registration.problems());
-    registration.warnings().forEach(progress::warning);
+    final var registration =
+        loadSchemas(schemaFolder, schemaSources, schemaLoader, progress, problems);
     // Parsed after registration: the parser needs the profiles
     final var models = new ArrayList<ParsedModel>();
     progress.modelReadingStarted(modelFolder);
@@ -196,6 +183,32 @@ public final class Cimxml2JsonLdConverter {
       throw new ConversionException(problems);
     }
     return context;
+  }
+
+  static SchemaRegistration loadSchemas(
+      Path folder,
+      FileTreeSourceProvider sources,
+      CimXmlSchemaLoader loader,
+      ProgressListener progress,
+      List<Problem> problems)
+      throws IOException {
+    // Parse all RDFS before registering, so duplicates can be resolved
+    final var loaded = new ArrayList<LoadedSchema>();
+    progress.schemaReadingStarted(folder);
+    readAll(
+        sources,
+        folder,
+        ".rdf",
+        problems,
+        (index, source) -> {
+          final var schema = loader.load(source);
+          loaded.add(schema);
+          progress.schemaLoaded(index, schema);
+        });
+    final var registration = loader.registerAll(loaded);
+    problems.addAll(registration.problems());
+    registration.warnings().forEach(progress::warning);
+    return registration;
   }
 
   private static void readAll(

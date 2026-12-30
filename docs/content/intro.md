@@ -20,7 +20,8 @@ OpenCGMES is four products that share a common foundation:
   Ships as a library, a CLI, and an LSP language server (**CIMLangServer**).
 - **[cimxml2jsonld](/cimxml-cli/overview)**: a CLI that converts the CIMXML files of one CGMES
   IGM, together with their RDFS profiles, into a JSON-LD dataset that can be loaded into
-  Apache Jena Fuseki and queried with SPARQL.
+  Apache Jena Fuseki and queried with SPARQL. It ships with
+  [cimxml2diff and cimxml2full](/cimxml-cli/differences), which create and apply difference models.
 - **[CIMNotebook](/cimnotebook/overview)** — editor integrations (a **VS Code** extension and an
   **IntelliJ** plugin) that bring CIMVocabCheck's validation into the editor as you type.
 

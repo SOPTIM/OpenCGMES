@@ -34,7 +34,8 @@ see [CimXmlParser](cimxml/README.md)
 ## cimxml2jsonld
 
 A command-line tool that converts the CIMXML files of one CGMES IGM, together with the RDFS
-profiles they reference, into a JSON-LD dataset that can be queried with SPARQL.
+profiles they reference, into a JSON-LD dataset that can be queried with SPARQL. The same package
+contains `cimxml2diff` and `cimxml2full`, which create and apply CIMXML difference models.
 see [cimxml2jsonld](cimxml-cli/README.md)
 
 ## CIMVocabCheck

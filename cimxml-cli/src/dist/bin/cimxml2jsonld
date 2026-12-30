@@ -2,8 +2,9 @@
 #    Copyright (c) 2026 SOPTIM AG
 #    SPDX-License-Identifier: Apache-2.0
 #
-# Starts cimxml2jsonld. The JVM gets a default maximum heap of @default.heap@; to change it or to
-# pass other JVM options, set CIMXML2JSONLD_OPTS (or JAVA_OPTS), e.g. CIMXML2JSONLD_OPTS=-Xmx8g.
+# Shared launcher. The distribution installs a copy under each command name.
+# Override the default maximum heap with JAVA_OPTS, e.g. JAVA_OPTS=-Xmx8g.
+# For cimxml2jsonld only, CIMXML2JSONLD_OPTS follows JAVA_OPTS.
 # Uses $JAVA_HOME/bin/java if JAVA_HOME is set, otherwise java from the PATH.
 
 # Resolve symlinks, so that the script also works when linked into a bin folder on the PATH
@@ -23,6 +24,11 @@ else
   java=java
 fi
 
+case "$(basename "$script")" in
+  cimxml2diff|cimxml2full) set -- "$(basename "$script")" "$@"; opts= ;;
+  *) opts=$CIMXML2JSONLD_OPTS ;;
+esac
+
 # Later options win: the defaults come first, user options last
 # shellcheck disable=SC2086
-exec "$java" -Xmx@default.heap@ $JAVA_OPTS $CIMXML2JSONLD_OPTS -jar "$home/lib/cimxml-cli-${project.version}.jar" "$@"
+exec "$java" -Xmx@default.heap@ $JAVA_OPTS $opts -jar "$home/lib/cimxml-cli-${project.version}.jar" "$@"

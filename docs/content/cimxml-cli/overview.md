@@ -3,7 +3,12 @@ title: Overview
 sidebar_position: 1
 ---
 
-# cimxml2jsonld
+# CIMXML command-line tools
+
+Use [cimxml2diff and cimxml2full](/cimxml-cli/differences) to exchange changes between snapshots
+of one model. Use `cimxml2jsonld` to query a complete grid model.
+
+## cimxml2jsonld
 
 `cimxml2jsonld` converts the CIMXML files of one CGMES IGM (individual grid model), together with
 the RDFS profiles they reference, into a single JSON-LD dataset. Loaded into a SPARQL store such as

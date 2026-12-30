@@ -3,7 +3,9 @@ title: Usage
 sidebar_position: 2
 ---
 
-# Usage
+# cimxml2jsonld usage
+
+For `cimxml2diff` and `cimxml2full`, see [Difference commands](/cimxml-cli/differences).
 
 ```bash
 cimxml2jsonld -s <rdfs-folder> -m <igm-folder> -o <file.jsonld | file.jsonld.gz>
