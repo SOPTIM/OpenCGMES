@@ -384,6 +384,21 @@ export function requestSignal(timeoutMs: number, cancellation?: Cancellation): A
 }
 
 /**
+ * Waits while {@code pending} says so, but no longer than {@code timeoutMs}, and not once
+ * {@code cancellation} is requested.
+ */
+export async function waitWhile(
+    pending: () => boolean,
+    timeoutMs: number,
+    cancellation?: Cancellation,
+): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (pending() && Date.now() < deadline && !cancellation?.isCancellationRequested) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+}
+
+/**
  * Replaces every occurrence of a secret in {@code text}. The language client's trace records the
  * complete parameters of every request, including the session id handed to the language server.
  */

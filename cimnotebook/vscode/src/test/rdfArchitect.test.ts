@@ -37,6 +37,7 @@ import {
     snapshotWorkspaceName,
     termDeepLink,
     uncarriedItems,
+    waitWhile,
     workspaceNameFor,
     workspaceNames,
 } from "../rdfArchitect";
@@ -420,24 +421,23 @@ describe("sessionVerdict", () => {
     });
 });
 
-describe("requestSignal", () => {
-    /** A cancellation the test requests by hand, shaped like VS Code's token. */
-    const manualCancellation = () => {
-        let listener: (() => void) | undefined;
-        const token: Cancellation & { cancel(): void } = {
-            isCancellationRequested: false,
-            onCancellationRequested(l) {
-                listener = l;
-                return { dispose: () => (listener = undefined) };
-            },
-            cancel() {
-                (this as { isCancellationRequested: boolean }).isCancellationRequested = true;
-                listener?.();
-            },
-        };
-        return token;
+/** A cancellation the test requests by hand, shaped like VS Code's token. */
+function manualCancellation(): Cancellation & { cancel(): void } {
+    let listener: (() => void) | undefined;
+    return {
+        isCancellationRequested: false,
+        onCancellationRequested(l) {
+            listener = l;
+            return { dispose: () => (listener = undefined) };
+        },
+        cancel() {
+            (this as { isCancellationRequested: boolean }).isCancellationRequested = true;
+            listener?.();
+        },
     };
+}
 
+describe("requestSignal", () => {
     it("aborts once the timeout passes", async () => {
         const signal = requestSignal(10);
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -456,6 +456,25 @@ describe("requestSignal", () => {
         const token = manualCancellation();
         token.cancel();
         assert.equal(requestSignal(60_000, token).aborted, true);
+    });
+});
+
+describe("waitWhile", () => {
+    it("waits for an answer that is on its way", async () => {
+        let session: string | undefined;
+        setTimeout(() => (session = "abc"), 50);
+        await waitWhile(() => session === undefined, 60_000);
+        assert.equal(session, "abc");
+    });
+
+    it("gives up after the timeout", async () => {
+        await waitWhile(() => true, 10);
+    });
+
+    it("ends when the cancellation is requested", async () => {
+        const token = manualCancellation();
+        setTimeout(() => token.cancel(), 50);
+        await waitWhile(() => true, 60_000, token);
     });
 });
 

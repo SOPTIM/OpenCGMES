@@ -51,6 +51,7 @@ import {
     termDeepLink,
     type TermLocation,
     uncarriedItems,
+    waitWhile,
     workspaceNameFor,
     workspaceNames,
 } from "./rdfArchitect";
@@ -75,6 +76,8 @@ let rdfArchitectPanel: vscode.WebviewPanel | undefined;
 // the base it was created with — otherwise a session is reported under the wrong URL and the
 // language server, which pairs the two, declines to use it.
 let rdfArchitectPanelBase: string | undefined;
+// Whether that instance has yet to report its session to the panel, or that it has none to report.
+let panelSessionPending = false;
 // Kept for workspaceState, which remembers what was last sent to RDFArchitect.
 let extensionContext: vscode.ExtensionContext;
 
@@ -821,6 +824,7 @@ function workspaceLink(base: string, workspace: string, termIri?: string): strin
  * the files next to its schemas rather than replace them, and what was edited there is what
  * validation reads. Without a connected session the calls run in a fresh, empty session of their
  * own, and a read-only snapshot is the cross-session bridge into whatever session the panel gets.
+ * A panel that was only just opened is given the time to report its session first.
  */
 async function importSchemaAndSnapshot(
     base: string,
@@ -830,6 +834,13 @@ async function importSchemaAndSnapshot(
     progress?: vscode.Progress<{ message?: string; increment?: number }>,
     token?: vscode.CancellationToken,
 ): Promise<{ url: string; record: SchemaHandoff; notes: string[] }> {
+    progress?.report({ message: "Waiting for the panel's session…" });
+    await waitWhile(
+        () =>
+            panelSessionPending && rdfArchitectPanelBase === base && connectedSession?.url !== base,
+        PANEL_SESSION_TIMEOUT_MS,
+        token,
+    );
     const session = connectedSession?.url === base ? connectedSession.id : undefined;
     const api = new RdfArchitectClient(base, session);
     const workspace = workspaceNameFor(configFile);
@@ -1113,6 +1124,9 @@ async function restoreRdfArchitectSession(): Promise<"alive" | "gone" | "unknown
 
 /** How long a check of a single, small answer may take before the instance counts as silent. */
 const PROBE_TIMEOUT_MS = 10_000;
+
+/** How long the panel may take to report its session: loading the page, then asking for 10 s. */
+const PANEL_SESSION_TIMEOUT_MS = 30_000;
 
 /** What the instance says about a remembered session; see {@link sessionVerdict}. */
 async function sessionState(session: RdfArchitectSession): Promise<"alive" | "gone" | "unknown"> {
@@ -1564,6 +1578,7 @@ function showRdfArchitectPanel(
     const otherInstance = base !== rdfArchitectPanelBase;
     if (otherInstance) {
         rdfArchitectPanelBase = base;
+        panelSessionPending = true;
     }
     if (rdfArchitectPanel) {
         if (navigate || otherInstance) {
@@ -1595,9 +1610,11 @@ function showRdfArchitectPanel(
                 // A session is a credential for the instance that reported it: one from the page
                 // shown before the panel was re-pointed must not be filed under the new instance.
                 if (msg.origin !== undefined && msg.origin === originOf(panelBase)) {
+                    panelSessionPending = false;
                     void connectRdfArchitectSession(panelBase, msg.id);
                 }
             } else if (msg.command === "sessionUnavailable") {
+                panelSessionPending = false;
                 void reportMissingSession(panelBase);
             }
         },
