@@ -202,6 +202,10 @@ The connection is remembered per project and restored on IDE start, so validatio
 without reopening the tool window — a backend session outlives the browser that created it, though
 not a restart of RDFArchitect itself. **Reconnect Session** on the tool window's toolbar re-reads it.
 
+The connection belongs to the instance the **RDFArchitect URL** setting names. Changing or clearing
+the setting ends it, and queries are only checked for syntax until a session of the new instance is
+connected: hide and show the tool window for that.
+
 The session id grants access to that session, so it is treated as a credential: it lives in the
 IDE's password safe and in the language server's memory, never in `opencgmes.jsonc`, which only ever
 holds the workspace name. The project's properties keep only the URL of the instance you were

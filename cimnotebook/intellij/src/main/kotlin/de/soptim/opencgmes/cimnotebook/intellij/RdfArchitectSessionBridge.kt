@@ -88,10 +88,17 @@ object RdfArchitectSessionBridge {
      * one's language server has to be told about its own. Held as user data so it goes away with
      * the project rather than outliving it in this object.
      */
-    private val CONNECTION_KEY = Key.create<Connection>("cimnotebook.rdfArchitect.connection")
+    internal val CONNECTION_KEY = Key.create<Connection>("cimnotebook.rdfArchitect.connection")
 
-    /** The instance currently readable by [project], for the tool window's status text. */
-    fun connection(project: Project): Connection? = project.getUserData(CONNECTION_KEY)
+    /**
+     * The session [project] is connected to, if it is one of the configured instance.
+     *
+     * One of an instance configured before is not read any more: a workspace of the same name over
+     * there is another model. It is kept, and is the connection again once the address is back.
+     */
+    fun connection(project: Project): Connection? = project.getUserData(CONNECTION_KEY)?.takeIf { isConfigured(it.url) }
+
+    private fun isConfigured(url: String): Boolean = url == RdfArchitectToolWindowFactory.configuredUrl()?.trimEnd('/')
 
     /**
      * Reads the session of [browser] on every load and hands it to the language server, so
@@ -230,19 +237,22 @@ object RdfArchitectSessionBridge {
         )
     }
 
-    /** Remembers the connection, tells the language server, and refreshes the tool window title. */
+    /**
+     * Remembers the connection and tells the language server. The view may still report the instance
+     * configured before; that one is not connected.
+     */
     fun connect(
         project: Project,
         url: String,
         sessionId: String,
     ) {
         val next = Connection(url.trimEnd('/'), sessionId)
-        if (connection(project) == next) {
+        if (!isConfigured(next.url) || connection(project) == next) {
             return
         }
         project.putUserData(CONNECTION_KEY, next)
         remember(project, next)
-        send(project, next)
+        send(project)
         LOG.info("Connected to the RDFArchitect session at ${next.url}")
     }
 
@@ -290,15 +300,22 @@ object RdfArchitectSessionBridge {
      * used: an instance that is briefly down must not cost a session it still holds, and the
      * language server retries a read that fails.
      *
+     * A session of an instance that is no longer the configured one is left alone. That is asked
+     * again after the instance answered, since the setting may have changed in the meantime.
+     *
      * Reaches the network, so it must not be called on the EDT.
      */
     fun restore(project: Project) {
         val url = PropertiesComponent.getInstance(project).getValue(URL_KEY)
         val id = PasswordSafe.instance.get(credentialsOf(project))?.getPasswordAsString()
-        if (url.isNullOrBlank() || id.isNullOrBlank()) {
+        if (url.isNullOrBlank() || id.isNullOrBlank() || !isConfigured(url)) {
             return
         }
-        when (sessionState(url, id)) {
+        val state = sessionState(url, id)
+        if (!isConfigured(url)) {
+            return
+        }
+        when (state) {
             SessionState.GONE -> {
                 forget(project)
                 project.putUserData(CONNECTION_KEY, null)
@@ -306,9 +323,8 @@ object RdfArchitectSessionBridge {
             }
 
             SessionState.ALIVE, SessionState.UNKNOWN -> {
-                val restored = Connection(url, id)
-                project.putUserData(CONNECTION_KEY, restored)
-                send(project, restored)
+                project.putUserData(CONNECTION_KEY, Connection(url, id))
+                send(project)
                 LOG.info("Reconnected to the RDFArchitect session at $url")
             }
         }
@@ -318,7 +334,7 @@ object RdfArchitectSessionBridge {
     fun disconnect(project: Project) {
         project.putUserData(CONNECTION_KEY, null)
         forget(project)
-        send(project, null)
+        send(project)
     }
 
     /**
@@ -327,6 +343,8 @@ object RdfArchitectSessionBridge {
      * A new server process knows nothing of its predecessor's connection — after a crash, or the
      * restart that applying the settings triggers — and [connect] does not send a connection it
      * already holds, so without this, live workspaces would stay unreadable until the IDE restarts.
+     * After a change of the address there is no [connection] to hand over, and the new server checks
+     * only syntax until the view reports a session of the new instance.
      */
     fun resend(
         project: Project,
@@ -341,15 +359,14 @@ object RdfArchitectSessionBridge {
             }
     }
 
-    private fun send(
-        project: Project,
-        session: Connection?,
-    ) {
+    /** Tells the language server which session to read, as of when it is asked, or that there is none. */
+    private fun send(project: Project) {
         runCatching {
             LanguageServerManager
                 .getInstance(project)
                 .getLanguageServer(SERVER_ID)
                 .thenCompose { item ->
+                    val session = connection(project)
                     item?.workspaceService?.executeCommand(
                         ExecuteCommandParams(
                             CMD_CONNECT,

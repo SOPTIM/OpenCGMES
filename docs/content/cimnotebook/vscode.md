@@ -267,6 +267,10 @@ The status bar shows whether a session is connected; clicking it reconnects (als
 restored when the editor starts, so validation keeps working without reopening the panel — a
 backend session outlives the browser that created it, though not a restart of RDFArchitect itself.
 
+The connection belongs to the instance `cimnotebook.rdfArchitectUrl` names. Changing or clearing the
+setting ends it, and queries are only checked for syntax until a session of the new instance is
+connected: open the panel again for that.
+
 :::info An instance behind a private CA
 Three processes talk to RDFArchitect, each with its own idea of which certificates to trust. A CA
 installed in the machine's store is used by all of them **without any configuration**:

@@ -298,6 +298,9 @@ function doActivate(context: vscode.ExtensionContext, connectionStore: Connectio
     // Offer a reload when the user changes launch settings.
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration("cimnotebook.rdfArchitectUrl")) {
+                void followConfiguredInstance();
+            }
             const keys = [
                 "cimnotebook.serverJar",
                 "cimnotebook.javaExecutable",
@@ -951,6 +954,14 @@ function tolerantBaseUrl(url: string): string {
     }
 }
 
+/** The instance the setting names, in the spelling sessions are filed under; "" when it is unset. */
+function configuredInstance(): string {
+    return tolerantBaseUrl(
+        vscode.workspace.getConfiguration("cimnotebook").get<string>("rdfArchitectUrl", ""),
+    );
+}
+
+/** The connected session, always one of the {@link configuredInstance}. */
 let connectedSession: RdfArchitectSession | undefined;
 let connectionStatus: vscode.StatusBarItem | undefined;
 
@@ -962,8 +973,15 @@ let connectionStatus: vscode.StatusBarItem | undefined;
  * which session it uses (see {@link rdfArchitectHtml}), and this hands it to the server, which then
  * resolves `"rdfArchitect": "<workspace>"` against it. The id is a credential for that session: it
  * stays in secret storage and in the server's memory, and is never written to a config file.
+ *
+ * Only a session of the configured instance is connected. The panel may still show the instance
+ * configured before, or the one a term link names, and a workspace of the same name over there is
+ * another model.
  */
 async function connectRdfArchitectSession(url: string, id: string): Promise<void> {
+    if (url !== configuredInstance()) {
+        return;
+    }
     if (connectedSession?.url === url && connectedSession.id === id) {
         return;
     }
@@ -972,6 +990,21 @@ async function connectRdfArchitectSession(url: string, id: string): Promise<void
     await sendConnectionToServer(connectedSession);
     out.appendLine(`Connected to the RDFArchitect session at ${url}.`);
     updateConnectionStatus();
+}
+
+/**
+ * Disconnects a session of the instance configured before, once the setting names another one or
+ * none. The language server drops what it read there, and checks only syntax until a session of the
+ * new instance is connected: the remembered one, if the setting is back at its instance, or else
+ * the one the panel reports.
+ */
+async function followConfiguredInstance(): Promise<void> {
+    if (connectedSession?.url === configuredInstance()) {
+        return;
+    }
+    connectedSession = undefined;
+    await sendConnectionToServer(undefined);
+    await restoreRdfArchitectSession();
 }
 
 /** Every session id handed to the language server, so the trace can leave them out. */
@@ -1042,14 +1075,22 @@ async function sendConnectionToServer(session: RdfArchitectSession | undefined):
  * answer means nothing either way, so the session is kept and used: an instance that is briefly
  * down must not cost a session it still holds, and the language server retries a failed read.
  *
- * @returns what the instance said, or undefined when nothing was remembered
+ * A session of an instance that is no longer the configured one is left alone. That is asked again
+ * after the instance answered, since the setting may have changed in the meantime.
+ *
+ * @returns what the instance said, or undefined when nothing was remembered for the configured one
  */
 async function restoreRdfArchitectSession(): Promise<"alive" | "gone" | "unknown" | undefined> {
     const remembered = await rememberedSession();
     if (!remembered) {
         return undefined;
     }
-    const verdict = await sessionState(remembered);
+    const isConfigured = () => remembered.url === configuredInstance();
+    const verdict = isConfigured() ? await sessionState(remembered) : undefined;
+    if (!verdict || !isConfigured()) {
+        updateConnectionStatus();
+        return undefined;
+    }
     if (verdict === "gone") {
         await rememberSession(undefined);
         // The server may still hold it, from before the instance restarted.
@@ -1096,8 +1137,8 @@ async function sessionState(session: RdfArchitectSession): Promise<"alive" | "go
  * but its existence is what is being asked.
  */
 async function reportMissingSession(base: string): Promise<void> {
-    if (connectedSession?.url === base) {
-        return; // already connected; a late retry lost the race
+    if (connectedSession?.url === base || base !== configuredInstance()) {
+        return; // already connected, a late retry lost the race; or not the instance to connect
     }
     const api = `${new URL(base).toString().replace(/\/+$/, "")}/api`;
     let reason: string;
@@ -1106,8 +1147,8 @@ async function reportMissingSession(base: string): Promise<void> {
         reason = res.ok
             ? "the instance did not report its session to the panel — its deployment has to set " +
               "PUBLIC_EMBED_SESSION_HANDSHAKE=true for an embedded view to ask"
-            : `the instance answered ${res.status} for /api/session — it is likely older than ` +
-              "live-workspace support";
+            : `the instance answered ${res.status} for /api/session — it is older than ` +
+              "live-workspace support, or lets only its own window in, as the desktop app does";
     } catch (err) {
         reason = `the instance could not be reached: ${err instanceof Error ? err.message : err}`;
     }
@@ -1115,7 +1156,8 @@ async function reportMissingSession(base: string): Promise<void> {
     if (connectionStatus) {
         connectionStatus.tooltip =
             `No live session from ${base}.\n${reason}.\n` +
-            "A workspace named in opencgmes.jsonc cannot be read; a snapshot link still works.";
+            "A workspace named in opencgmes.jsonc cannot be read, so only syntax is checked; " +
+            "a snapshot link needs no session.";
     }
 }
 
@@ -1135,7 +1177,7 @@ async function reconnectRdfArchitect(): Promise<void> {
     if (restored) {
         return;
     }
-    if (rdfArchitectPanel) {
+    if (rdfArchitectPanel && rdfArchitectPanelBase === configuredInstance()) {
         // Nothing reloads a panel that is already open, so it has to be asked to report again.
         rdfArchitectPanel.reveal();
         void rdfArchitectPanel.webview.postMessage({ command: "askSession" });
@@ -1159,7 +1201,8 @@ function updateConnectionStatus(): void {
     } else {
         connectionStatus.text = "$(debug-disconnect) RDFArchitect";
         connectionStatus.tooltip =
-            "Not connected — a workspace named in opencgmes.jsonc cannot be read.\n" +
+            "Not connected — a workspace named in opencgmes.jsonc cannot be read, so only syntax " +
+            "is checked.\n" +
             "Click to connect by opening the RDFArchitect panel.";
     }
     connectionStatus.show();
@@ -1499,7 +1542,8 @@ class RdfArchitectClient {
 
 /**
  * Reveals the singleton RDFArchitect panel. With {@code navigate}, the embedded app is (re)loaded
- * at {@code url}; otherwise an already-open panel keeps its current page and session.
+ * at {@code url}; otherwise an already-open panel of that instance keeps its current page and
+ * session.
  *
  * Opening the panel for the first time also offers to send the workspace schema (see
  * {@link offerSchemaSync}) — the offer runs detached so it never delays the panel.
@@ -1517,15 +1561,17 @@ function showRdfArchitectPanel(
     // reported session is filed under. Callers hand in a base from three sources — the setting, the
     // language server, a definition document's header — that disagree about the trailing slash.
     const base = tolerantBaseUrl(rawBase);
+    const otherInstance = base !== rdfArchitectPanelBase;
+    if (otherInstance) {
+        rdfArchitectPanelBase = base;
+    }
     if (rdfArchitectPanel) {
-        if (navigate) {
-            rdfArchitectPanelBase = base;
+        if (navigate || otherInstance) {
             rdfArchitectPanel.webview.html = rdfArchitectHtml(url);
         }
         rdfArchitectPanel.reveal();
         return;
     }
-    rdfArchitectPanelBase = base;
     void offerSchemaSync(base, termIri);
     const panel = vscode.window.createWebviewPanel(
         "cimnotebook.rdfArchitect",
