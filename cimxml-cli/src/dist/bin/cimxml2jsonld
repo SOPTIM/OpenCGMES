@@ -4,6 +4,7 @@
 #
 # Shared launcher. The distribution installs a copy under each command name.
 # Override the default maximum heap with JAVA_OPTS, e.g. JAVA_OPTS=-Xmx8g.
+# For cimxml2jsonld only, CIMXML2JSONLD_OPTS follows JAVA_OPTS.
 # Uses $JAVA_HOME/bin/java if JAVA_HOME is set, otherwise java from the PATH.
 
 # Resolve symlinks, so that the script also works when linked into a bin folder on the PATH

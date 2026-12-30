@@ -3,6 +3,7 @@
 @rem
 @rem Shared launcher. The distribution installs a copy under each command name.
 @rem Override the default maximum heap with JAVA_OPTS, e.g. set JAVA_OPTS=-Xmx8g
+@rem For cimxml2jsonld only, CIMXML2JSONLD_OPTS follows JAVA_OPTS.
 @rem Uses %JAVA_HOME%\bin\java.exe if JAVA_HOME is set, otherwise java from the PATH.
 @echo off
 setlocal

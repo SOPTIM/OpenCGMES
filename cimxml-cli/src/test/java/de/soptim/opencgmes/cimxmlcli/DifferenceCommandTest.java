@@ -29,9 +29,11 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.jena.riot.system.ErrorHandlerFactory;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -143,6 +145,17 @@ public class DifferenceCommandTest {
       assertEquals(source.getModelHeader().getModel(), result.getModelHeader().getModel());
       assertEquals(FIRST, result.getModelHeader().getSupersedes().iterator().next().getURI());
     }
+  }
+
+  @Test
+  public void publishedDirectoriesUseNormalPermissions() throws IOException {
+    var sibling = Files.createDirectory(send.resolveSibling("ordinary"));
+    Assume.assumeTrue(Files.getFileAttributeView(sibling, PosixFileAttributeView.class) != null);
+    convert(0, DIFF, send, base, second);
+    convert(0, FULL, restored, base, send.resolve("area_EQDIFF_002.xml"));
+    var expected = Files.getPosixFilePermissions(sibling);
+    assertEquals(expected, Files.getPosixFilePermissions(send));
+    assertEquals(expected, Files.getPosixFilePermissions(restored));
   }
 
   @Test

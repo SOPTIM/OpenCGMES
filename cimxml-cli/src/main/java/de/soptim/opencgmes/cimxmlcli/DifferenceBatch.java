@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.jena.graph.Node;
 
@@ -81,7 +82,8 @@ final class DifferenceBatch {
     var parent =
         Objects.requireNonNull(output.toAbsolutePath().getParent(), "output must not be a root");
     Files.createDirectories(parent);
-    var stage = Files.createTempDirectory(parent, ".cimxml-");
+    // The move preserves permissions. Use normal directory defaults, not owner-only temp mode.
+    var stage = Files.createDirectory(parent.resolve(".cimxml-" + UUID.randomUUID()));
     boolean published = false;
     try {
       if (create) {

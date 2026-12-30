@@ -25,8 +25,9 @@ file per difference. The base is never included in the restored directory.
 
 - `-s`, `--schema`: folder of matching header and model RDFS profiles. Folders and ZIPs are
   searched recursively as for [cimxml2jsonld](/cimxml-cli/input). Use the same profiles both ways.
-- List individual `.xml` models as arguments. IDs must be distinct. The CIM namespace, profile
-  set and modeling authority set must match. Scenario times and versions may vary.
+- List individual `.xml` models as arguments. IDs must be distinct. The CIM namespace and
+  profile set must match. The output keeps the target's modeling authority set, scenario time
+  and version, even when they differ from the base.
 - `cimxml2diff` replaces earlier `Model.Supersedes` references with a single link to the base.
   A warning names each affected file and the previous IDs. The restored full model retains the
   new link. Each input to `cimxml2full` must point directly to the given base.
