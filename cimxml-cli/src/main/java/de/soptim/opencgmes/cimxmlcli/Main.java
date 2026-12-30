@@ -18,16 +18,21 @@
 
 package de.soptim.opencgmes.cimxmlcli;
 
+import java.util.Arrays;
 import picocli.CommandLine;
 
-/** Entry point for the {@code cimxml2jsonld} command-line tool. */
+/** Entry point for the CIMXML commands. The bare JAR retains the JSON-LD interface. */
 public final class Main {
 
   private Main() {}
 
   /** Runs the CLI with {@code args} and exits with the resulting status code. */
   public static void main(String[] args) {
-    var exitCode = new CommandLine(new Cimxml2JsonLdCommand()).execute(args);
-    System.exit(exitCode);
+    if (args.length > 0 && (args[0].equals("cimxml2diff") || args[0].equals("cimxml2full"))) {
+      System.exit(
+          DifferenceCommand.commandLine(args[0]).execute(Arrays.copyOfRange(args, 1, args.length)));
+    } else {
+      System.exit(new CommandLine(new Cimxml2JsonLdCommand()).execute(args));
+    }
   }
 }

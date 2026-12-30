@@ -293,6 +293,11 @@ public final class FileTreeSourceIterator implements Iterator<CimSource>, Closea
     }
   }
 
+  /** One explicitly named input, outside a folder scan. */
+  public static CimSource file(Path path) {
+    return new FileSource(path, path.toString());
+  }
+
   /** A plain file. */
   private record FileSource(Path file, String displayPath) implements CimSource {
     @Override

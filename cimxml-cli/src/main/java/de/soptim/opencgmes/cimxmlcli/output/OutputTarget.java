@@ -61,6 +61,11 @@ public record OutputTarget(Path path, boolean gzip) {
    * @throws IllegalArgumentException if it cannot be written, with the reason
    */
   public void checkWritable() {
+    checkWritable(path);
+  }
+
+  /** Checks whether a file or directory can be created at this path. */
+  public static void checkWritable(Path path) {
     final var file = path.toAbsolutePath();
     if (Files.isDirectory(file)) {
       throw new IllegalArgumentException("'" + path + "' is a directory");
