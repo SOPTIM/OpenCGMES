@@ -18,6 +18,8 @@
 
 package de.soptim.opencgmes.cimxml.writer;
 
+import de.soptim.opencgmes.cimxml.CimHeaderVocabulary;
+import de.soptim.opencgmes.cimxml.graph.CimModelHeader;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistry;
 import de.soptim.opencgmes.cimxml.rdfs.CimProfileRegistry.TypeInfo;
 import de.soptim.opencgmes.cimxml.sparql.core.CimDatasetGraph;
@@ -240,15 +242,27 @@ class SerializerCimXmlStaxSr {
                 .getLiteralLexicalForm()); // Section 7.2.3.8 Literal-Property element
         case COMPOUND_PROPERTY -> writeCompoundElement(
             propertyTriple.getObject()); // Section 7.2.3.9 Compound-Property element
-        case RESOURCE_PROPERTY -> xmlStreamWriter.writeAttribute(rdfUri, "resource",
-            replaceUrnUuidWithHash(
-                propertyTriple.getObject().getURI())); // Section 7.2.3.10 Resource-Property element
+        case RESOURCE_PROPERTY -> writeResourceProperty(propertyTriple);
         default ->
             error("Unexpected property type: " + getPropertyType(propertyTriple.getObject()));
       }
       xmlStreamWriter.writeEndElement();
     } catch (XMLStreamException e) {
       error(e.getMessage());
+    }
+  }
+
+  private void writeResourceProperty(Triple property) throws XMLStreamException {
+    var uri = property.getObject().getURI();
+    var predicate = property.getPredicate();
+    if (!(currentGraph instanceof CimModelHeader)) {
+      xmlStreamWriter.writeAttribute(rdfUri, "resource", replaceUrnUuidWithHash(uri));
+    } else if (CimHeaderVocabulary.PREDICATE_PROFILE.equals(predicate)
+        || predicate.getURI().equals(cimModelDescriptionUri + "Model.modelingAuthoritySet")) {
+      // The header profile maps these text attributes to IRI nodes on input.
+      xmlStreamWriter.writeCharacters(uri);
+    } else {
+      xmlStreamWriter.writeAttribute(rdfUri, "resource", uri);
     }
   }
 

@@ -40,6 +40,8 @@ import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.graph.Triple;
+import org.apache.jena.riot.Lang;
+import org.apache.jena.riot.RDFParser;
 import org.apache.jena.riot.system.ErrorHandlerFactory;
 import org.apache.jena.vocabulary.RDF;
 import org.junit.Test;
@@ -318,6 +320,46 @@ public class TestCimDifferenceModels {
         </cim:Breaker>
         """.formatted(OBJECT));
     rejects("datatype", () -> models.difference(base, typed));
+  }
+
+  @Test
+  public void standardRdfXmlReaderResolvesHeaderLinksToTheOriginalModelIds() {
+    var base = full(BASE, PROFILE, "");
+    var dependency = "urn:uuid:36b41a19-e6e3-48ca-9487-f4137bece70e";
+    var target = full(TARGET, PROFILE + "<md:Model.DependentOn rdf:resource=\""
+        + dependency + "\"/>", "");
+    var out = new StringWriter();
+    new CimXmlWriter().writeCimModel(out, models.difference(base, target), false);
+    var graph = RDFParser.fromString(out.toString(), Lang.RDFXML).toGraph();
+    var id = target.getModelHeader().getModel();
+    assertTrue(graph.contains(id, PREDICATE_SUPERSEDES, base.getModelHeader().getModel()));
+    assertTrue(graph.contains(id, NodeFactory.createURI(NS_MD + "Model.DependentOn"),
+        NodeFactory.createURI(dependency)));
+  }
+
+  @Test
+  public void headerAttributesStayTextWithAndWithoutHeaderProfile() throws IOException {
+    var authority = "<md:Model.modelingAuthoritySet>http://example.org/mas</md:Model.modelingAuthoritySet>";
+    var attributes = PROFILE + authority;
+    var plain = full(BASE, attributes, "");
+    var withoutSchema = new CimXmlParser(ErrorHandlerFactory.errorHandlerNoWarnings);
+    registerHeader();
+    var typed = full(BASE, attributes, "");
+    for (var input : new CimDatasetGraph[] {plain, typed}) {
+      var out = new StringWriter();
+      new CimXmlWriter().writeCimModel(out, input, false);
+      var xml = out.toString();
+      assertTrue(xml, xml.contains(PROFILE));
+      assertTrue(xml, xml.contains(authority));
+      assertGraph(typed.getModelHeader(), parse(xml).getModelHeader());
+      assertGraph(plain.getModelHeader(),
+          withoutSchema.parseCimModel(new StringReader(xml)).getModelHeader());
+    }
+    var diff = models.difference(typed, full(TARGET, attributes, ""));
+    var written = new StringWriter();
+    new CimXmlWriter().writeRdfIdAwareCimModel(written, diff, false, parser.getCimProfileRegistry());
+    var read = withoutSchema.parseCimModel(new StringReader(written.toString()));
+    new CimDifferenceModels(withoutSchema.getCimProfileRegistry()).apply(plain, read);
   }
 
   @Test

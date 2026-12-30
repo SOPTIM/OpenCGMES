@@ -17,6 +17,11 @@ Register the header and body [profiles](/cimxml/profiles-and-datatypes) on `pars
 either file. Use the same registry when writing and reading the output: CIMXML carries the lexical
 form of a literal and relies on the profiles for its datatype.
 
+For both model kinds, the writer keeps header references such as `Model.DependentOn` and
+`Model.Supersedes` as full IRIs. It writes `Model.profile` and `Model.modelingAuthoritySet`
+as text. Registering the header profile makes the CIMXML parser read these values as IRIs;
+without it they are strings.
+
 ```java
 import de.soptim.opencgmes.cimxml.sparql.core.CimDifferenceModels;
 import de.soptim.opencgmes.cimxml.writer.CimXmlWriter;
