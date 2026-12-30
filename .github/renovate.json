@@ -24,6 +24,12 @@
       "enabled": false
     },
     {
+      "description": "typescript-eslint supports TypeScript only below 6.1 — remove this limit once it accepts TypeScript 7",
+      "matchFileNames": ["cimnotebook/vscode/**"],
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<6.1.0"
+    },
+    {
       "description": "Group updates per project — one non-major and one major PR each",
       "matchFileNames": ["cimxml/**"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
