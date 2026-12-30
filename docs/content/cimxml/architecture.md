@@ -38,6 +38,7 @@ page describes the core components, the parse pipeline, and the data model the l
   (`isFullModel`, `getBody`, `getForwardDifferences`, `differenceModelToFullModel`, and so on).
 - **`LinkedCimDatasetGraph`** — the implementation supporting the multiple named graphs that make up
   a CIM model.
+- **`CimDifferenceModels`** — creates complete difference and full datasets for a single base.
 
 ### 4. Profile registry (`de.soptim.opencgmes.cimxml.rdfs`)
 
@@ -97,8 +98,9 @@ the body is the default graph holding the actual model data. `fullModelToSingleG
 two into a single `DisjointMultiUnion` graph when you need a flat view.
 
 **DifferenceModel** — the header graph carries metadata, and the forward, reverse, and (optional)
-preconditions containers each become their own graph. Applying the model with
-`differenceModelToFullModel(...)` yields a body graph (see [Difference models](/cimxml/difference-models)).
+preconditions containers each become their own graph. `CimDifferenceModels.apply` returns a full
+dataset with a header. `differenceModelToFullModel(...)` yields just the body graph
+(see [Difference models](/cimxml/difference-models)).
 
 :::note Reaching the header
 The header lives in its own named graph (`urn:FullModel` / `urn:DifferenceModel`), but you normally
