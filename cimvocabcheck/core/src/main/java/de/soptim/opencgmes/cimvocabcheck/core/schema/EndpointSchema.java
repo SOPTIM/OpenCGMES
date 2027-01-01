@@ -45,25 +45,51 @@ import org.apache.jena.graph.Node;
  *     that navigate the RDFS schema directly validate permissively instead of being reported as
  *     {@code GRAPH_NOT_CONFIGURED})
  * @param schemaGraphNames the named graphs identified as holding the schema
+ * @param profileGraphs profile version IRI → the schema graph declaring it, for navigating to a
+ *     term in a chosen profile; empty when no schema was resolved
  * @param unmatchedGraphs instance graphs whose terms matched no known profile
  * @param unresolvedReason when {@link #hasSchema()} is {@code false} and {@code schemaGraphNames}
  *     is non-empty, the reason none of them resolved to a CIM profile; {@code null} otherwise
  * @param unresolvedCode the {@link SchemaLoadCode} classifying {@link #unresolvedReason()}, or
  *     {@code null} when there is no unresolved reason
+ * @param workspace the RDFArchitect workspace the schema was read from, or {@code null} when it
+ *     came from a SPARQL endpoint. For a snapshot it is the name RDFArchitect loaded it as, which a
+ *     snapshot link does not say
  */
 public record EndpointSchema(
     RdfsSchemaIndex index,
     Map<Node, Collection<VersionIri>> namedGraphScope,
     List<String> schemaGraphNames,
+    Map<VersionIri, String> profileGraphs,
     List<Node> unmatchedGraphs,
     String unresolvedReason,
-    SchemaLoadCode unresolvedCode) {
+    SchemaLoadCode unresolvedCode,
+    String workspace) {
 
   /** Canonical constructor; defensively copies the scope map and graph lists. */
   public EndpointSchema {
     namedGraphScope = Map.copyOf(namedGraphScope);
     schemaGraphNames = List.copyOf(schemaGraphNames);
+    profileGraphs = Map.copyOf(profileGraphs);
     unmatchedGraphs = List.copyOf(unmatchedGraphs);
+  }
+
+  /** This schema, as read from the RDFArchitect workspace {@code name}. */
+  EndpointSchema readFrom(String name) {
+    return new EndpointSchema(
+        index,
+        namedGraphScope,
+        schemaGraphNames,
+        profileGraphs,
+        unmatchedGraphs,
+        unresolvedReason,
+        unresolvedCode,
+        name);
+  }
+
+  /** The schema graph declaring {@code profile}, or {@code null} when it is not known. */
+  public String graphOf(VersionIri profile) {
+    return profileGraphs.get(profile);
   }
 
   /** Whether a usable schema was resolved from the endpoint. */
@@ -87,7 +113,8 @@ public record EndpointSchema(
    */
   public static EndpointSchema noSchema(
       List<String> schemaGraphNames, String reason, SchemaLoadCode code) {
-    return new EndpointSchema(null, Map.of(), schemaGraphNames, List.of(), reason, code);
+    return new EndpointSchema(
+        null, Map.of(), schemaGraphNames, Map.of(), List.of(), reason, code, null);
   }
 
   /** An {@link EndpointSchema} carrying no schema, with no specific reason recorded. */
