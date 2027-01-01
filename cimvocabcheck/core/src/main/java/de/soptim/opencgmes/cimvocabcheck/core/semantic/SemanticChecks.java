@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import org.apache.jena.graph.Node;
 import org.apache.jena.shared.PrefixMapping;
 import org.apache.jena.sys.JenaSystem;
@@ -55,8 +56,8 @@ import org.apache.jena.vocabulary.RDF;
  *   <li><b>{@link SparqlValidationCode#DATATYPE_MISMATCH} (WARN)</b> — a literal object's datatype
  *       is incompatible with the property's {@code rdfs:range}.
  *   <li><b>{@link SparqlValidationCode#PROPERTY_NOT_ALLOWED_FOR_CLASS} (ERROR)</b> on path chains —
- *       adjacent segments of a {@code p1/p2/…} chain whose range/domain sets are disjoint under
- *       subclass relaxation.
+ *       adjacent segments of a {@code p1/p2/…} chain where no class can be both in the range of the
+ *       first and in the domain of the second.
  * </ul>
  *
  * <h2>Lenience policy</h2>
@@ -153,8 +154,8 @@ public final class SemanticChecks {
       checkEnumValue(annotations, ctx, scope, p, o, t.graph(), ranges);
     }
 
-    // Property path chain checks: for each adjacent (p1, p2) pair, verify
-    // range(p1) ∩ domain(p2) is non-empty under subclass relaxation.
+    // Property path chain checks: for each adjacent (p1, p2) pair, verify that some class can be
+    // both in range(p1) and in domain(p2).
     for (PathChainReference chain : pathChains) {
       Collection<VersionIri> scope = scopeResolver.apply(chain.graph());
       List<Node> seg = chain.segments();
@@ -166,7 +167,7 @@ public final class SemanticChecks {
         if (r1.isEmpty() || d2.isEmpty()) {
           continue;
         }
-        if (!anySubclassMatch(r1, d2, schemaIndex, scope)) {
+        if (!shareClass(r1, d2, schemaIndex)) {
           // Prefer the occurrence of p2 nearest p1 — in a `p1/p2` chain they are written
           // adjacently, so this lands the squiggle on the right segment when p2 recurs.
           var loc = ctx.locateNear(p2, p1);
@@ -419,22 +420,20 @@ public final class SemanticChecks {
 
   // ---- Helpers ---------------------------------------------------------------------------
 
-  private static boolean anySubclassMatch(
-      Set<Node> ranges, Set<Node> domains, SchemaIndex idx, Collection<VersionIri> scope) {
-    for (Node r : ranges) {
-      for (Node d : domains) {
-        if (r.equals(d)) {
-          return true;
-        }
-        // r (range of p1) must be equal to, or a subclass of, d (domain of p2).
-        // The reverse direction is intentionally not checked: if domain(p2)=Person and
-        // range(p1)=Animal, p1 produces Animal nodes that may not satisfy p2's domain.
-        if (idx.isSubClassOf(r, d, scope)) {
-          return true;
-        }
-      }
-    }
-    return false;
+  /**
+   * Whether some class is, or is a subclass of, one of {@code ranges} and one of {@code domains}.
+   * This holds if either is a subclass of the other: an object in the range can be an instance of
+   * the subclass that has the property. The hierarchy of all profiles counts, because a profile may
+   * use a class without declaring its superclasses.
+   */
+  private static boolean shareClass(Set<Node> ranges, Set<Node> domains, SchemaIndex idx) {
+    Collection<VersionIri> all = idx.getAllProfiles();
+    return Stream.of(ranges, domains, idx.allClasses())
+        .flatMap(Set::stream)
+        .anyMatch(
+            c ->
+                ranges.stream().anyMatch(r -> idx.isSubClassOf(c, r, all))
+                    && domains.stream().anyMatch(d -> idx.isSubClassOf(c, d, all)));
   }
 
   private static boolean isDatatypeIri(String iri) {

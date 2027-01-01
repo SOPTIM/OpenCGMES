@@ -112,8 +112,8 @@ When the schema index carries `rdfs:domain`, `rdfs:range`, or `rdfs:subClassOf` 
 real CGMES RDFS files), these additional checks run:
 
 - `PROPERTY_NOT_ALLOWED_FOR_CLASS` — the subject's `rdf:type` is not a subclass of any
-  `rdfs:domain` of the property; also fires when adjacent path-chain segments have disjoint
-  range/domain sets.
+  `rdfs:domain` of the property; also fires when no class can be both in the range of a path-chain
+  segment and in the domain of the next one ([Path-chain checks](/cimvocabcheck/limitations#path-chain-checks)).
 - `QUERY_IMPLIED_TYPE` (INFO) — the subject carries no explicit `rdf:type` but the property has
   exactly one domain, so the type is implied.
 - `DATATYPE_MISMATCH` — a literal object's datatype is incompatible with the property's
@@ -131,7 +131,8 @@ real CGMES RDFS files), these additional checks run:
   not carry that optional attribute — the classic reason a CGMES query returns fewer rows than
   expected. See [below](#optional-property-hints) for when it fires.
 
-`rdfs:subClassOf` traversal is transitive and cycle-safe across the union of all profiles in scope.
+`rdfs:subClassOf` traversal is transitive and cycle-safe across the union of all profiles in scope;
+for path chains, across all loaded profiles.
 
 ## Unused-variable checks
 
