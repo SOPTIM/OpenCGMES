@@ -44,6 +44,7 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.Triple;
@@ -127,6 +128,13 @@ public final class ShaclShapeAnalyzer {
   /** Links through which {@code sh:deactivated} propagates to nested shapes. */
   private static final List<Node> DEACTIVATION_PROPAGATING_LINKS =
       List.of(Shacl.PROPERTY, Shacl.NODE);
+
+  /**
+   * Links from a shape to a shape nested in it, followed backwards to find the named shape a
+   * finding on an anonymous shape is reported at.
+   */
+  private static final List<Node> NESTING_LINKS =
+      List.of(Shacl.PROPERTY, Shacl.NODE, Shacl.QUALIFIED_VALUE_SHAPE);
 
   /**
    * Predicates whose URI subject counts as a local term definition — the subject is being declared
@@ -1060,6 +1068,11 @@ public final class ShaclShapeAnalyzer {
    * unknown to every CIM index (class, property, enumeration member) is reported as a missing term.
    * Literal members, standard/open/header terms and locally declared terms are left alone;
    * closed-namespace typos are handled by {@link #checkVocabularyTerms}.
+   *
+   * <p>A {@code sh:qualifiedValueShape} usually has no {@code sh:path} of its own; its {@code
+   * sh:in} is then checked against the range of the property shape that holds it. When that range
+   * is unknown or a datatype, members outside the namespaces of the schema are left alone, because
+   * they are data values, such as the profile IRIs a {@code dcterms:conformsTo} value may take.
    */
   private void checkInLists(
       Graph g,
@@ -1077,12 +1090,23 @@ public final class ShaclShapeAnalyzer {
           continue;
         }
         Node prop = simplePathProperty(g, shape);
+        boolean qualified =
+            !g.contains(shape, Shacl.PATH, Node.ANY)
+                && g.contains(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, shape);
+        if (qualified) {
+          prop = enclosingPathProperty(g, shape);
+        }
         Set<Node> ranges = prop == null ? Set.of() : schemaIndex.rangesOf(prop, scope);
+        boolean dataValues =
+            qualified && ranges.stream().allMatch(r -> r.isURI() && isDatatypeRange(r.getURI()));
         Set<Node> enumMembers = schemaIndex.enumMembersIfAllEnumerated(ranges, scope);
         Node hint = resolveHintNode(g, shape);
         var members = new ArrayList<Node>();
         walkList(g, t.getObject(), members::add);
         for (Node m : members) {
+          if (dataValues && m.isURI() && !isInSchemaNamespace(m)) {
+            continue;
+          }
           checkInMember(m, enumMembers, ranges, scope, localDefs, hint, out);
         }
       }
@@ -1336,11 +1360,46 @@ public final class ShaclShapeAnalyzer {
   }
 
   /**
+   * Returns the {@code sh:path} property of the shape that holds {@code qualifiedShape} as its
+   * {@code sh:qualifiedValueShape}, walking up nested qualified value shapes that have no path, or
+   * {@code null} if the path is not a simple one, there is none, or several shapes with different
+   * paths hold it.
+   */
+  private static Node enclosingPathProperty(Graph g, Node qualifiedShape) {
+    var visited = new HashSet<Node>();
+    var frontier = new ArrayDeque<Node>();
+    frontier.add(qualifiedShape);
+    visited.add(qualifiedShape);
+    Node found = null;
+    while (!frontier.isEmpty()) {
+      var it = g.find(Node.ANY, Shacl.QUALIFIED_VALUE_SHAPE, frontier.poll());
+      try {
+        while (it.hasNext()) {
+          Node holder = it.next().getSubject();
+          if (g.contains(holder, Shacl.PATH, Node.ANY)) {
+            Node prop = simplePathProperty(g, holder);
+            if (prop == null || (found != null && !found.equals(prop))) {
+              return null;
+            }
+            found = prop;
+          } else if (visited.add(holder)) {
+            frontier.add(holder);
+          }
+        }
+      } finally {
+        closeQuietly(it);
+      }
+    }
+    return found;
+  }
+
+  /**
    * Resolves a {@link SourceLocator} disambiguation hint for a violation found on {@code
    * shapeNode}: the node itself when it is a URI (the common case — a top-level named shape), or
-   * else the nearest named ancestor reachable by walking {@code sh:property}/{@code sh:node} links
-   * backwards (an anonymous property shape nested inside a named node shape, e.g. {@code ex:Shape
-   * sh:property [ sh:path ... ] }).
+   * else the nearest named ancestor reachable by walking {@code sh:property}/{@code sh:node}/{@code
+   * sh:qualifiedValueShape} links backwards (an anonymous property shape nested inside a named node
+   * shape, e.g. {@code ex:Shape sh:property [ sh:path ... ] }, or the anonymous qualified value
+   * shape of a named property shape).
    *
    * <p>Without this, two shapes that reference the very same offending term (e.g. the same
    * misspelled class used as {@code sh:targetClass} on two different shapes) would each produce an
@@ -1367,7 +1426,7 @@ public final class ShaclShapeAnalyzer {
     visited.add(shapeNode);
     while (!frontier.isEmpty()) {
       Node cur = frontier.poll();
-      for (Node link : DEACTIVATION_PROPAGATING_LINKS) {
+      for (Node link : NESTING_LINKS) {
         var it = g.find(Node.ANY, link, cur);
         try {
           while (it.hasNext()) {
@@ -1385,6 +1444,22 @@ public final class ShaclShapeAnalyzer {
       }
     }
     return null;
+  }
+
+  /** Whether the schema declares a term in the namespace of the URI {@code m}. */
+  private boolean isInSchemaNamespace(Node m) {
+    String namespace = namespaceOf(m);
+    return Stream.of(
+            schemaIndex.allClasses(), schemaIndex.allProperties(), schemaIndex.allEnumMembers())
+        .flatMap(Set::stream)
+        .anyMatch(term -> term.isURI() && namespaceOf(term).equals(namespace));
+  }
+
+  /** The IRI up to its last {@code #} or {@code /}, or up to its last colon if it has neither. */
+  private static String namespaceOf(Node uri) {
+    String iri = uri.getURI();
+    int end = Math.max(iri.lastIndexOf('#'), iri.lastIndexOf('/'));
+    return iri.substring(0, (end < 0 ? iri.lastIndexOf(':') : end) + 1);
   }
 
   /** Whether {@code m} exists as a class, property or enumeration member in the CIM schema. */
