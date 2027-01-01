@@ -118,6 +118,10 @@ SPARQL Results JSON, or the Turtle of a graph/report).
 derives it from the query URL (`…/query` or `…/sparql` → `…/update`); any other URL is
 assumed to accept updates directly.
 
+**Templates.** A cell can be assembled from shared template files with `{{include:<path>}}` and
+name graphs with `{{graph:<name>}}` placeholders; the cell runs the expanded query. See
+[Query templates](/cimnotebook/query-templates).
+
 **Cancel and timeout.** The notebook Stop button cancels the running request (the server
 stops waiting and aborts the query where the endpoint supports it). Requests time out
 after 30 seconds by default.

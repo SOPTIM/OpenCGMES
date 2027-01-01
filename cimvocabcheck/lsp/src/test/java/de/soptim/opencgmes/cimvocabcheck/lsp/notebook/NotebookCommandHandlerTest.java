@@ -204,6 +204,87 @@ public class NotebookCommandHandlerTest {
     }
   }
 
+  // ---- query templates -------------------------------------------------------------------------
+
+  @Test
+  public void executeExpandsQueryTemplatesBeforeRunningTheCell() throws Exception {
+    Path dir = Files.createTempDirectory("cimnb-templates");
+    try {
+      Files.writeString(
+          dir.resolve("opencgmes.jsonc"),
+          """
+          { "cimvocabcheck": { "templates": {
+              "root": "lib", "graphs": { "eq": "http://example.org/graphs/EQ" } } } }
+          """);
+      Files.createDirectories(dir.resolve("lib/templates"));
+      Files.writeString(
+          dir.resolve("lib/templates/Named.sparql"), "?subject <http://example.org/name> ?name .");
+      Files.writeString(
+          dir.resolve("data.trig"),
+          "<http://example.org/graphs/EQ> { <http://example.org/m1> <http://example.org/name>"
+              + " \"M1\" . }");
+      String cell =
+          "SELECT ?name WHERE { GRAPH {{graph:eq}} {"
+              + " {{include:templates/Named.sparql|?subject=<http://example.org/m1>}} } }";
+      JsonObject arg = filesRequestJson(cell, dir, "./data.trig");
+
+      ExecuteResponse response = getResponse(handler.executeCommand(List.of(arg)));
+
+      assertEquals(ExecutionStatus.SUCCESS.name(), response.status());
+      assertEquals(Integer.valueOf(1), response.stats().rowCount());
+      assertTrue(response.resultsJson(), response.resultsJson().contains("M1"));
+    } finally {
+      deleteTree(dir);
+    }
+  }
+
+  @Test
+  public void executeRefusesACellWhoseTemplatesCannotBeExpanded() throws Exception {
+    Path dir = Files.createTempDirectory("cimnb-templates");
+    try {
+      JsonObject arg =
+          filesRequestJson(
+              "ASK {\n  {{include:templates/Missing.sparql}} GRAPH {{graph:nope}} {}\n}",
+              dir,
+              "./data.ttl");
+
+      ExecuteResponse response = getResponse(handler.executeCommand(List.of(arg)));
+
+      assertEquals(ExecutionStatus.ERROR.name(), response.status());
+      assertEquals(ErrorCode.TEMPLATE_ERROR.name(), response.error().code());
+      assertTrue(response.error().message(), response.error().message().contains("Missing"));
+      assertTrue(response.error().message(), response.error().message().contains("1 more"));
+      assertEquals(Integer.valueOf(2), response.error().line());
+      assertEquals(Integer.valueOf(3), response.error().column());
+    } finally {
+      deleteTree(dir);
+    }
+  }
+
+  @Test
+  public void aParseErrorInATemplateNamesTheTemplateAndShowsTheExpandedQuery() throws Exception {
+    Path dir = Files.createTempDirectory("cimnb-templates");
+    try {
+      Files.writeString(dir.resolve("Broken.sparql"), "?s ?p ?o .\n?s ?p");
+      JsonObject arg = filesRequestJson("ASK {\n  {{include:Broken.sparql}}\n}", dir, "./x.ttl");
+
+      ExecuteResponse response = getResponse(handler.executeCommand(List.of(arg)));
+
+      assertEquals(ErrorCode.PARSE_ERROR.name(), response.error().code());
+      assertTrue(
+          response.error().detail(), response.error().detail().startsWith("Expanded query:"));
+      assertTrue(response.error().detail(), response.error().detail().contains("2 |   ?s ?p ?o ."));
+    } finally {
+      deleteTree(dir);
+    }
+  }
+
+  private static void deleteTree(Path dir) throws java.io.IOException {
+    try (var paths = Files.walk(dir)) {
+      paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+    }
+  }
+
   // ---- SHACL cells -----------------------------------------------------------------------------
 
   @Test

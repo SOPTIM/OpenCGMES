@@ -45,6 +45,23 @@ Press `Ctrl+T` (`Cmd+T` on macOS) and type a CIM class or property name to find 
 
 Right-click a SPARQL query (or run **CIMNotebook: Explain Query (Algebra Plan)** from the Command Palette) to see its Jena-style static algebra plan — original and optimized — in a read-only document beside the query. Nothing is executed; the plan is computed from the query text alone. See [Explain Query](https://opencgmes.soptim.de/cimvocabcheck/explain-query).
 
+### Query templates
+
+Assemble queries and notebook cells from shared template files: `{{include:templates/RotatingMachine-Where.sparql|?subject=?machine}}` pulls in a template and renames its `?subject` variable, and `{{graph:example}}` is replaced by the graph IRI mapped in `opencgmes.jsonc`:
+
+```jsonc
+{
+    "cimvocabcheck": {
+        "templates": {
+            "root": ".",
+            "graphs": { "example": "http://example.org/graphs/EQ" },
+        },
+    },
+}
+```
+
+Templates are expanded before a query is validated or a cell runs, so findings in a template are reported on the `{{include:…}}` directive that pulls it in, and template files themselves are validated as fragments. See [Query templates](https://opencgmes.soptim.de/cimnotebook/query-templates).
+
 ### SPARQL Notebook support
 
 CIMNotebook validates SPARQL **cells** inside [SPARQL Notebook](https://marketplace.visualstudio.com/items?itemName=Zazuko.sparql-notebook) documents, not just `.rq`/`.sparql` files. Each cell is validated independently, and a cell can declare its own schema with the SPARQL Notebook endpoint directive:

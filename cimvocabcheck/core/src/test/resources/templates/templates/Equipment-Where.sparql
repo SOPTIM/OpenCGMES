@@ -1,0 +1,2 @@
+OPTIONAL { ?subject cim:Equipment.EquipmentContainer ?equipmentContainer . }
+OPTIONAL { ?subject cim:Equipment.aggregate ?aggregate . }

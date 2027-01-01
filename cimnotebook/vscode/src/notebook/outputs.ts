@@ -192,6 +192,21 @@ export function errorSummary(error: ExecError): string {
     return `${error.code}: ${error.message}${position}`;
 }
 
+/**
+ * The error VS Code renders in its red output box. Its renderer prints the message only when
+ * there is no `stack`, and otherwise the `stack` alone. So the server's `detail` (an endpoint's
+ * response body, the expanded query) goes into `stack` with the message in front of it. An
+ * accompanying markdown item would never be seen, since the items of one output are
+ * alternatives and the error MIME type outranks markdown.
+ */
+export function toError(error: ExecError): Error {
+    const err = new Error(errorSummary(error));
+    err.name = "CIMNotebook";
+    const detail = error.detail?.trimEnd();
+    err.stack = detail ? `${err.name}: ${err.message}\n\n${detail}` : "";
+    return err;
+}
+
 function statsFooter(stats?: ExecStats | null): string {
     if (!stats) {
         return "";

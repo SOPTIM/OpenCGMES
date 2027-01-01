@@ -62,6 +62,7 @@ syntax-only mode.
 | `prefixes` | object | *(built-in set)* | PREFIX declarations injected into queries |
 | `standardVocabulary` | enum | `check` | Whether to typo-check `rdf`/`rdfs`/`owl`/`sh` terms |
 | `cimNamespaces` | object | — | Map custom `cim` namespace URIs to a built-in profile shape |
+| `templates` | object | — | Query template root folder and graph placeholder map (editors and notebooks) |
 
 All fields are optional. Paths are resolved **relative to `opencgmes.jsonc`**.
 
@@ -273,6 +274,33 @@ If your ontology doesn't follow either built-in convention, `cimNamespaces` can'
 `CimProfile` yourself and call `CimNamespaceFactoryRegistry.registerProfileFactory` from your own code
 before CIMVocabCheck loads. See [CIMXML → Compliance](/cimxml/compliance#cim-versions).
 :::
+
+### `templates`
+
+Configures [query templates](/cimnotebook/query-templates): queries assembled from template files
+with `{{include:<path>}}`, and named graphs written as `{{graph:<name>}}` placeholders.
+
+```json
+{
+  "cimvocabcheck": {
+    "templates": {
+      "root": ".",
+      "graphs": {
+        "example": "http://example.org/graphs/EQ"
+      }
+    }
+  }
+}
+```
+
+| Key | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `root` | string | the config file's folder | Folder `{{include:<path>}}` paths resolve against, relative to `opencgmes.jsonc` |
+| `graphs` | object | — | Maps each `{{graph:<name>}}` placeholder to a graph IRI (written as `<iri>`) or a SPARQL variable |
+
+The language server expands templates before it validates a query or runs a notebook cell. While
+the block is present, stand-alone `.rq`/`.sparql` files that are not complete queries are validated
+as template fragments. The CLI does not expand templates yet.
 
 ## Full example
 

@@ -132,6 +132,25 @@
                         "description": "Profile shape to use for this namespace.\n\n• cim16 — legacy CGMES 2.4.15 style: cims:isFixed-based version IRIs.\n• cim17 — CGMES 3.0+ style: owl:versionIRI, dcat:keyword.\n• cim18 — like cim17, plus CIM18's DocumentHeader-based metadata.",
                         "enum": ["cim16", "cim17", "cim18"]
                     }
+                },
+                "templates": {
+                    "type": "object",
+                    "description": "SPARQL query templates. A query pulls in a shared template file with {{include:<path>}}, renaming the template's variables with {{include:<path>|?subject=?machine}} (several parameters separated by |), and names a graph with a {{graph:<name>}} placeholder. The directives are expanded before a query is validated and before a notebook cell runs. While this block is present, stand-alone .sparql/.rq files that are not complete queries (template fragments) are validated on their own.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "root": {
+                            "type": "string",
+                            "description": "Folder the {{include:<path>}} paths are resolved against, relative to this config file. Defaults to the folder of this config file."
+                        },
+                        "graphs": {
+                            "type": "object",
+                            "description": "Maps each {{graph:<name>}} placeholder to the graph it stands for: an absolute IRI (written into the query as <iri>), or a SPARQL variable such as ?g.",
+                            "additionalProperties": {
+                                "type": "string",
+                                "description": "Graph IRI, e.g. http://example.org/graphs/EQ"
+                            }
+                        }
+                    }
                 }
             }
         }

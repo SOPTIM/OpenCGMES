@@ -27,6 +27,7 @@ import {
     outputItemsFor,
     selectResultsToMarkdown,
     shaclReportToMarkdown,
+    toError,
     turtleToMarkdown,
     updateResultToMarkdown,
 } from "./outputs";
@@ -180,6 +181,18 @@ describe("error rendering", () => {
             "PARSE_ERROR: bad token (line 3, column 7)",
         );
         assert.equal(errorSummary({ code: "HTTP_ERROR", message: "boom" }), "HTTP_ERROR: boom");
+    });
+
+    // VS Code prints only the stack of an error that has one, so the message must be part of it.
+    it("puts the message in front of the detail", () => {
+        const error = toError({ code: "HTTP_ERROR", message: "boom", detail: "response body\n" });
+        assert.equal(error.stack, "CIMNotebook: HTTP_ERROR: boom\n\nresponse body");
+    });
+
+    it("leaves the stack empty without a detail, so that the message is shown", () => {
+        const error = toError({ code: "HTTP_ERROR", message: "boom" });
+        assert.equal(error.message, "HTTP_ERROR: boom");
+        assert.equal(error.stack, "");
     });
 });
 

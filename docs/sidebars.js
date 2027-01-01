@@ -49,6 +49,7 @@ const sidebars = {
     'cimnotebook/overview',
     'cimnotebook/vscode',
     'cimnotebook/notebooks',
+    'cimnotebook/query-templates',
     'cimnotebook/intellij',
     'cimnotebook/sparql-notebooks',
     'cimnotebook/troubleshooting',

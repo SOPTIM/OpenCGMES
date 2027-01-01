@@ -1,0 +1,2 @@
+OPTIONAL { ?subject cim:RegulatingCondEq.RegulatingControl ?regulatingControl . }
+OPTIONAL { ?subject cim:RegulatingCondEq.controlEnabled ?controlEnabled . }

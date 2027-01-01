@@ -1,0 +1,39 @@
+{{include:templates/Namespaces.sparql}}
+
+# Construct CGMES 3.0.0 triple
+CONSTRUCT {
+  ?synchronousMachine rdf:type cim:SynchronousMachine ;
+                      # Required attributes
+                      cim:SynchronousMachine.type ?type ;
+                      # Optional attributes
+                      cim:SynchronousMachine.InitialReactiveCapabilityCurve ?initialReactiveCapabilityCurve ;
+                      cim:SynchronousMachine.maxQ ?maxQ ;
+                      cim:SynchronousMachine.minQ ?minQ ;
+                      cim:SynchronousMachine.qPercent ?qPercent .
+
+  {{include:templates/RotatingMachine-Construct.sparql|?subject=?synchronousMachine}}
+  {{include:templates/RegulatingCondEq-Construct.sparql|?subject=?synchronousMachine}}
+  {{include:templates/ConductingEquipment-Construct.sparql|?subject=?synchronousMachine}}
+  {{include:templates/Equipment-Construct.sparql|?subject=?synchronousMachine}}
+  {{include:templates/IdentifiedObject-Construct.sparql|?subject=?synchronousMachine}}
+}
+
+WHERE {
+  GRAPH {{graph:example}} {
+    ?synchronousMachine rdf:type cim:SynchronousMachine ;
+                        cim:SynchronousMachine.type ?type .
+
+    {{include:templates/IdentifiedObject-Where-mRID.sparql|?subject=?synchronousMachine}}
+
+    OPTIONAL { ?synchronousMachine cim:SynchronousMachine.InitialReactiveCapabilityCurve ?initialReactiveCapabilityCurve . }
+    OPTIONAL { ?synchronousMachine cim:SynchronousMachine.maxQ ?maxQ . }
+    OPTIONAL { ?synchronousMachine cim:SynchronousMachine.minQ ?minQ . }
+    OPTIONAL { ?synchronousMachine cim:SynchronousMachine.qPercent ?qPercent . }
+
+    {{include:templates/RotatingMachine-Where.sparql|?subject=?synchronousMachine}}
+    {{include:templates/RegulatingCondEq-Where.sparql|?subject=?synchronousMachine}}
+    {{include:templates/ConductingEquipment-Where.sparql|?subject=?synchronousMachine}}
+    {{include:templates/Equipment-Where.sparql|?subject=?synchronousMachine}}
+    {{include:templates/IdentifiedObject-Where.sparql|?subject=?synchronousMachine}}  # Include IdentifiedObject statements and replace the subject variable of the template
+  }
+}

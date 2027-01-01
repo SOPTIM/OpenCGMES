@@ -1,0 +1,9 @@
+# CGMES 3.0.0 triple
+
+# Optional reference
+?subject cim:RotatingMachine.GeneratingUnit ?generatingUnit .
+
+# Optional attributes
+?subject cim:RotatingMachine.ratedPowerFactor ?ratedPowerFactor .
+?subject cim:RotatingMachine.ratedS ?ratedS .
+?subject cim:RotatingMachine.ratedU ?ratedU .

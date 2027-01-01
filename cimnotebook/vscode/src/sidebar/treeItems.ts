@@ -180,6 +180,53 @@ export function standardVocabularyValueToWrite(picked: string): string | undefin
     return picked === "check" ? undefined : picked;
 }
 
+// ---- query templates -----------------------------------------------------------------------
+
+/** Without a root, `{{include:…}}` paths resolve against the config file's folder. */
+export function templatesRootDescription(value: string | undefined): string {
+    const trimmed = value?.trim();
+    return trimmed ? trimmed : "not set (config folder)";
+}
+
+/**
+ * A graph placeholder name is what goes between `{{graph:` and `}}`: non-empty, no whitespace,
+ * no braces or `|` (they would end the directive), and unique. `currentName` excludes the entry
+ * being edited from the uniqueness check.
+ */
+export function validateGraphPlaceholderName(
+    name: string,
+    existingNames: string[],
+    currentName?: string,
+): string | undefined {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+        return "Enter a placeholder name.";
+    }
+    if (/[\s{}|]/.test(trimmed)) {
+        return "Placeholder names can't contain whitespace, '{', '}' or '|'.";
+    }
+    if (existingNames.some((existing) => existing !== currentName && existing === trimmed)) {
+        return `"${trimmed}" is already mapped.`;
+    }
+    return undefined;
+}
+
+const ABSOLUTE_IRI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|^`\\]+$/;
+const SPARQL_VARIABLE = /^[?$][\p{L}\p{N}_]+$/u;
+
+/**
+ * The graph a placeholder stands for: an absolute IRI (bare or in `<…>`), or a SPARQL variable
+ * such as `?g`.
+ */
+export function validateGraphTarget(value: string): string | undefined {
+    const trimmed = value.trim();
+    const iri = trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
+    if (ABSOLUTE_IRI.test(iri) || SPARQL_VARIABLE.test(trimmed)) {
+        return undefined;
+    }
+    return "Enter an absolute IRI, e.g. http://example.org/graphs/EQ, or a variable such as ?g.";
+}
+
 // ---- execution section ---------------------------------------------------------------------
 
 export function numberSettingDescription(value: number | undefined, defaultValue: number): string {

@@ -1,0 +1,2 @@
+OPTIONAL { ?subject cim:IdentifiedObject.name ?name . }
+OPTIONAL { ?subject cim:IdentifiedObject.description ?description . }

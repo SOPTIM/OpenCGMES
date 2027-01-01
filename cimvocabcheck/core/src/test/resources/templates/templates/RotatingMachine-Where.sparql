@@ -1,0 +1,4 @@
+OPTIONAL { ?subject cim:RotatingMachine.GeneratingUnit ?generatingUnit . }
+OPTIONAL { ?subject cim:RotatingMachine.ratedPowerFactor ?ratedPowerFactor . }
+OPTIONAL { ?subject cim:RotatingMachine.ratedS ?ratedS . }
+OPTIONAL { ?subject cim:RotatingMachine.ratedU ?ratedU . }

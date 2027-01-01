@@ -31,6 +31,7 @@ import de.soptim.opencgmes.cimvocabcheck.core.schema.SchemaIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSourceMapper;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.EmbeddedSparql;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.ShaclValidationResult;
+import de.soptim.opencgmes.cimvocabcheck.core.template.QueryTemplates;
 import de.soptim.opencgmes.cimvocabcheck.lsp.notebook.NotebookConfigLoader;
 import de.soptim.opencgmes.cimvocabcheck.lsp.notebook.NotebookConnection;
 import java.nio.file.Path;
@@ -188,6 +189,18 @@ final class SparqlTextDocumentService implements TextDocumentService {
     if (text != null) {
       scheduleValidation(uri, text);
     }
+    if (kinds.get(uri) == Kind.SPARQL) {
+      // The saved file may be a template other open documents include, which are expanded from
+      // disk — revalidate them against the new content.
+      documents.forEach(
+          (other, otherText) -> {
+            if (!other.equals(uri)
+                && kinds.get(other) == Kind.SPARQL
+                && QueryTemplates.containsDirective(otherText)) {
+              scheduleValidation(other, otherText);
+            }
+          });
+    }
   }
 
   @Override
@@ -212,7 +225,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
 
       int line = params.getPosition().getLine();
       int col = params.getPosition().getCharacter();
-      PrefixMapping prefixes = extractPrefixes(text);
+      PrefixMapping prefixes = extractPrefixes(TemplatedDocument.prefixSource(uri, text));
       Node term = termAtPosition(text, line, col, prefixes);
       if (term == null || !term.isURI()) {
         return noDefinition();
@@ -304,7 +317,8 @@ final class SparqlTextDocumentService implements TextDocumentService {
     }
     int line = params.getPosition().getLine();
     int col = params.getPosition().getCharacter();
-    return buildCompletionItems(text, line, col, indexOpt.get());
+    PrefixMapping prefixes = extractPrefixes(TemplatedDocument.prefixSource(uri, text));
+    return buildCompletionItems(text, line, col, indexOpt.get(), prefixes);
   }
 
   private Hover computeHover(HoverParams params) {
@@ -323,7 +337,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
     int line = params.getPosition().getLine();
     int col = params.getPosition().getCharacter();
 
-    PrefixMapping prefixes = extractPrefixes(text);
+    PrefixMapping prefixes = extractPrefixes(TemplatedDocument.prefixSource(uri, text));
     Node term = termAtPosition(text, line, col, prefixes);
     if (term == null) {
       return null;
@@ -441,13 +455,16 @@ final class SparqlTextDocumentService implements TextDocumentService {
 
     ResolvedSchema schema = schemaOpt.get();
     try {
+      // Query templates are expanded first, so the query that actually runs is validated; the
+      // findings are then mapped back onto the text the user wrote.
+      TemplatedDocument doc = TemplatedDocument.forValidation(uri, text);
+      String query = doc.text();
       var namedGraphScope = schema.namedGraphScope();
       SparqlValidationResult result =
           namedGraphScope.isEmpty()
-              ? schema.api().validateSparql(text)
-              : schema.api().validateSparql(text, namedGraphScope);
-      var effective = schema.effective(result.annotations());
-      var diagnostics = effective.stream().map(a -> convertSparqlAnnotation(a, text)).toList();
+              ? schema.api().validateSparql(query)
+              : schema.api().validateSparql(query, namedGraphScope);
+      var diagnostics = doc.diagnostics(schema.effective(result.annotations()));
       publishDiagnostics(uri, diagnostics);
       LOG.debug("Validated {}: {} annotation(s)", uri, diagnostics.size());
     } catch (Exception e) {
@@ -468,9 +485,9 @@ final class SparqlTextDocumentService implements TextDocumentService {
       if (endpointDeclared) {
         diagnostics.add(syntaxOnlyNotice(text));
       }
-      SparqlValidationApi.checkSyntaxOnly(text)
-          .annotations()
-          .forEach(a -> diagnostics.add(convertSparqlAnnotation(a, text)));
+      TemplatedDocument doc = TemplatedDocument.forValidation(uri, text);
+      diagnostics.addAll(
+          doc.diagnostics(SparqlValidationApi.checkSyntaxOnly(doc.text()).annotations()));
       publishDiagnostics(uri, diagnostics);
     } catch (Exception e) {
       LOG.error("Error syntax-checking {}: {}", uri, e.getMessage(), e);
@@ -964,7 +981,7 @@ final class SparqlTextDocumentService implements TextDocumentService {
     return sb.toString();
   }
 
-  private static Diagnostic buildDiagnostic(
+  static Diagnostic buildDiagnostic(
       SparqlValidationSeverity severity,
       String message,
       SparqlValidationCode code,
@@ -1053,6 +1070,16 @@ final class SparqlTextDocumentService implements TextDocumentService {
    */
   static List<CompletionItem> buildCompletionItems(
       String text, int line, int col, SchemaIndex index) {
+    return buildCompletionItems(
+        text, line, col, index, text == null ? null : extractPrefixes(text));
+  }
+
+  /**
+   * Like {@link #buildCompletionItems(String, int, int, SchemaIndex)}, resolving prefixes with
+   * {@code prefixes} — those of the expanded query when the document includes templates.
+   */
+  static List<CompletionItem> buildCompletionItems(
+      String text, int line, int col, SchemaIndex index, PrefixMapping prefixes) {
     if (text == null || index == null) {
       return List.of();
     }
@@ -1066,8 +1093,6 @@ final class SparqlTextDocumentService implements TextDocumentService {
     if (safeCol > 0 && isInLineComment(src, safeCol - 1)) {
       return List.of();
     }
-
-    PrefixMapping prefixes = extractPrefixes(text);
 
     // Find the start of the token being typed.
     int tokenStart = safeCol;

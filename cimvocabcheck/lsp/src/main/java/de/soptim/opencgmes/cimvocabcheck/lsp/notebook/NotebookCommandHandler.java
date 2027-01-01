@@ -20,6 +20,13 @@ package de.soptim.opencgmes.cimvocabcheck.lsp.notebook;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import de.soptim.opencgmes.cimvocabcheck.core.template.LineIndex;
+import de.soptim.opencgmes.cimvocabcheck.core.template.QueryTemplates;
+import de.soptim.opencgmes.cimvocabcheck.core.template.SourceRange;
+import de.soptim.opencgmes.cimvocabcheck.core.template.TemplateExpansion;
+import de.soptim.opencgmes.cimvocabcheck.core.template.TemplateOrigin;
+import de.soptim.opencgmes.cimvocabcheck.core.template.TemplateProblem;
+import de.soptim.opencgmes.cimvocabcheck.lsp.template.TemplatesConfigLoader;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +35,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.eclipse.lsp4j.jsonrpc.CancelChecker;
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
@@ -40,7 +48,8 @@ import org.slf4j.LoggerFactory;
  * Handles the {@value #CMD_EXECUTE} workspace command: runs a notebook cell — a SPARQL query or
  * update, or a SHACL shapes cell ({@link ShaclExecutor}) — against the target resolved by the
  * client, an HTTP endpoint ({@link HttpQueryExecutor}) or local RDF/CIMXML files ({@link
- * LocalQueryExecutor}), and returns an {@link ExecuteResponse}.
+ * LocalQueryExecutor}), and returns an {@link ExecuteResponse}. A SPARQL cell's query templates are
+ * expanded first; a cell whose templates cannot be expanded is not executed.
  *
  * <p>Wired into {@code SparqlWorkspaceService#executeCommand} by {@code SparqlLanguageServer},
  * which also forwards {@link #shutdown()} from its own shutdown sequence.
@@ -140,9 +149,13 @@ public final class NotebookCommandHandler {
         // SHACL cells are Turtle shapes, not SPARQL — never route them through the query parser.
         return ShaclExecutor.execute(request, localStores, ctx);
       }
+      TemplateExpansion expansion = expandTemplates(request);
+      if (!expansion.problems().isEmpty()) {
+        return templateFailure(expansion);
+      }
       boolean filesTarget =
           request.target() != null && ExecuteTarget.TYPE_FILES.equals(request.target().type());
-      return switch (QueryKindDetector.detect(request.text())) {
+      return switch (QueryKindDetector.detect(expansion.text())) {
         case QueryKindDetector.AsQuery(var kind, var query) ->
             filesTarget
                 ? LocalQueryExecutor.executeQuery(query, kind, request, localStores, ctx)
@@ -160,14 +173,108 @@ public final class NotebookCommandHandler {
                         null))
                 : HttpQueryExecutor.executeUpdate(update, request.target(), request.options(), ctx);
         case QueryKindDetector.ParseFailure(var message, var line, var column) ->
-            ExecuteResponse.failed(
-                new ExecError(ErrorCode.PARSE_ERROR, message, null, line, column));
+            parseFailure(expansion, message, line, column);
       };
     } catch (RuntimeException e) {
       LOG.error("Unexpected error handling {}: {}", CMD_EXECUTE, e.getMessage(), e);
       return ExecuteResponse.failed(
           new ExecError(ErrorCode.INTERNAL, "Internal error: " + e.getMessage(), null, null, null));
     }
+  }
+
+  /**
+   * Expands the cell's query templates (see {@link QueryTemplates}) against the {@code templates}
+   * config that applies to the notebook — the same expansion validation performs.
+   */
+  private static TemplateExpansion expandTemplates(ExecuteRequest request) {
+    String text = request.text();
+    if (!QueryTemplates.containsDirective(text)) {
+      return TemplateExpansion.unchanged(text);
+    }
+    return TemplatesConfigLoader.forDirectory(NotebookPaths.notebookDir(request.notebookUri()))
+        .expand(text);
+  }
+
+  /** The failure for a cell whose templates cannot all be expanded: nothing is executed. */
+  private static ExecuteResponse templateFailure(TemplateExpansion expansion) {
+    List<TemplateProblem> problems = expansion.problems();
+    LineIndex lines = new LineIndex(expansion.source());
+    TemplateProblem first = problems.get(0);
+    String message =
+        problems.size() == 1
+            ? first.message()
+            : first.message() + " (and " + (problems.size() - 1) + " more template problems)";
+    String detail =
+        problems.size() == 1
+            ? null
+            : problems.stream()
+                .map(p -> "line " + (lines.line(p.start()) + 1) + ": " + p.message())
+                .collect(Collectors.joining("\n"));
+    return ExecuteResponse.failed(
+        new ExecError(
+            ErrorCode.TEMPLATE_ERROR,
+            message,
+            detail,
+            lines.line(first.start()) + 1,
+            lines.column(first.start()) + 1));
+  }
+
+  /**
+   * The failure for a query that does not parse. For an expanded query the parser's position is
+   * mapped back onto the cell (naming the template when it lies in included text), and the expanded
+   * query is attached, since the parser's message refers to its lines.
+   */
+  private static ExecuteResponse parseFailure(
+      TemplateExpansion expansion, String message, Integer line, Integer column) {
+    if (!expansion.changed()) {
+      return ExecuteResponse.failed(
+          new ExecError(ErrorCode.PARSE_ERROR, message, null, line, column));
+    }
+    Integer cellLine = null;
+    Integer cellColumn = null;
+    String where = "";
+    if (line != null) {
+      int offset =
+          new LineIndex(expansion.text()).offset(line - 1, column == null ? 0 : column - 1);
+      SourceRange source = expansion.toSource(offset, offset);
+      LineIndex lines = new LineIndex(expansion.source());
+      cellLine = lines.line(source.start()) + 1;
+      cellColumn = lines.column(source.start()) + 1;
+      TemplateOrigin origin = source.origin();
+      if (origin != null) {
+        where =
+            " [in template "
+                + origin.template()
+                + ":"
+                + origin.line()
+                + ":"
+                + origin.column()
+                + "]";
+      }
+    }
+    return ExecuteResponse.failed(
+        new ExecError(
+            ErrorCode.PARSE_ERROR,
+            message + where,
+            "Expanded query:\n" + numbered(expansion.text()),
+            cellLine,
+            cellColumn));
+  }
+
+  /** {@code text} with line numbers, matching the positions in the parser's message. */
+  private static String numbered(String text) {
+    String[] lines = text.split("\n", -1);
+    int width = String.valueOf(lines.length).length();
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < lines.length; i++) {
+      String number = String.valueOf(i + 1);
+      sb.append(" ".repeat(width - number.length()))
+          .append(number)
+          .append(" | ")
+          .append(lines[i])
+          .append('\n');
+    }
+    return sb.toString();
   }
 
   /**

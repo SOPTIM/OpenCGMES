@@ -56,6 +56,10 @@ import java.util.Map;
  * cim17}/{@code cim18}: {@code owl:versionIRI}/{@code dcat:keyword}-based, as in CGMES 3.0+). See
  * {@link CimProfileShapes} and {@link ConfigLoader#load(java.nio.file.Path)}, which registers these
  * mappings with {@code CimNamespaceFactoryRegistry} on load.
+ *
+ * <p>{@code templates} configures SPARQL query templates — the folder {@code {{include:...}}} paths
+ * resolve against and the graph each {@code {{graph:...}}} placeholder stands for; see {@link
+ * TemplatesConfig}. {@code null} when the section is absent.
  */
 public record CimvocabcheckConfig(
     @JsonProperty("schemasDirectory") String schemasDirectory,
@@ -65,7 +69,8 @@ public record CimvocabcheckConfig(
     @JsonProperty("prefixes") Map<String, String> prefixes,
     @JsonProperty("standardVocabulary") String standardVocabulary,
     @JsonProperty("cimNamespaces") Map<String, String> cimNamespaces,
-    @JsonProperty("rules") Map<String, String> rules) {
+    @JsonProperty("rules") Map<String, String> rules,
+    @JsonProperty("templates") TemplatesConfig templates) {
 
   /**
    * Canonical constructor; defaults the {@code schemas}, {@code namedGraphs}, {@code cimNamespaces}
@@ -89,7 +94,7 @@ public record CimvocabcheckConfig(
 
   /** An empty config: no schemas, no overrides — i.e. syntax-only validation. */
   public static CimvocabcheckConfig empty() {
-    return new CimvocabcheckConfig(null, null, null, null, null, null, null, null);
+    return new CimvocabcheckConfig(null, null, null, null, null, null, null, null, null);
   }
 
   /**

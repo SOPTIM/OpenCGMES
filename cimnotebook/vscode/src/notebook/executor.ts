@@ -28,8 +28,8 @@ import type { LanguageClient } from "vscode-languageclient/node";
 
 import { ConnectionStore } from "./connections";
 import { authFor } from "./credentials";
-import { EXECUTE_COMMAND, ExecError, ExecuteRequest, ExecuteResponse } from "./endpoint";
-import { errorSummary, MIME_MARKDOWN, outputItemsFor } from "./outputs";
+import { EXECUTE_COMMAND, ExecuteRequest, ExecuteResponse } from "./endpoint";
+import { MIME_MARKDOWN, outputItemsFor, toError } from "./outputs";
 
 export class CellExecutor {
     constructor(
@@ -167,19 +167,6 @@ async function renderResponse(
         ),
     );
     return true;
-}
-
-/**
- * The error VS Code renders in its red output box. The server's `detail` (an endpoint's
- * response body, a Jena message) goes into `stack`, which the renderer prints below the
- * message — an accompanying markdown item would never be seen, since the items of one
- * output are alternatives and the error MIME type outranks markdown.
- */
-function toError(error: ExecError): Error {
-    const err = new Error(errorSummary(error));
-    err.name = "CIMNotebook";
-    err.stack = error.detail?.trimEnd() ?? "";
-    return err;
 }
 
 function markdownItem(markdown: string): vscode.NotebookCellOutputItem {
