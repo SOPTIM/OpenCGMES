@@ -42,7 +42,9 @@ import org.apache.jena.graph.NodeFactory;
  * each term maps to the set of profiles that declare it. The graph is assigned to the profile that
  * best explains its terms, preferring <em>discriminating</em> terms (declared by exactly one
  * profile) — this is the "property is in profile A but not B" signal that uniquely identifies a
- * profile. A graph whose terms match no known profile is reported as unmatched.
+ * profile. A graph whose terms match no known profile is reported as unmatched. A file header
+ * profile is chosen only for a graph that matches no other profile, because a graph often holds the
+ * model header next to the data it describes.
  *
  * <p>The result is exactly the per-graph profile scope the validator already consumes ({@code GRAPH
  * <g> { ... }} terms validated against {@code <g>}'s profiles), so no manual {@code namedGraphs}
@@ -117,8 +119,9 @@ public final class NamedGraphProfileResolver {
 
   /**
    * Picks the profile that best explains {@code terms}: the one declaring the most discriminating
-   * terms (terms declared by exactly one profile), with total declared-term count as a tie-break.
-   * Returns {@code null} when no term matches any profile.
+   * terms (terms declared by exactly one profile), with total declared-term count as a tie-break. A
+   * header profile ranks behind every other profile that declares a term. Returns {@code null} when
+   * no term matches any profile.
    */
   private static VersionIri classify(List<Node> terms, SchemaIndex index) {
     var totalScore = new HashMap<VersionIri, Integer>();
@@ -142,7 +145,8 @@ public final class NamedGraphProfileResolver {
     }
     return totalScore.keySet().stream()
         .max(
-            Comparator.comparingInt((VersionIri v) -> discriminatingScore.getOrDefault(v, 0))
+            Comparator.comparing((VersionIri v) -> !index.isHeaderProfile(v))
+                .thenComparingInt(v -> discriminatingScore.getOrDefault(v, 0))
                 .thenComparingInt(v -> totalScore.getOrDefault(v, 0)))
         .orElse(null);
   }

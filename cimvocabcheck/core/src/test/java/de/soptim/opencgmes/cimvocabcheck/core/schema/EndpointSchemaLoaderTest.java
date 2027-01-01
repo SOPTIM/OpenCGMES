@@ -25,6 +25,7 @@ import static org.junit.Assert.assertTrue;
 
 import de.soptim.opencgmes.cimvocabcheck.core.SchemaLoadCode;
 import de.soptim.opencgmes.cimvocabcheck.core.VersionIri;
+import java.util.List;
 import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.query.Dataset;
 import org.apache.jena.query.DatasetFactory;
@@ -72,6 +73,21 @@ public class EndpointSchemaLoaderTest {
       <http://iec.ch/TC57/CIM100#TopologicalNode> a rdfs:Class .
       """;
 
+  /** Schema graph of a file header profile, which has more terms than the data in the tests. */
+  private static final String HEADER_SCHEMA =
+      """
+      @prefix cim:  <http://iec.ch/TC57/CIM100#> .
+      @prefix cims: <http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#> .
+      @prefix md:   <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+      @prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+      cim:Package_FileHeaderProfile a cims:ClassCategory .
+      md:FullModel a rdfs:Class ; cims:belongsToCategory cim:Package_FileHeaderProfile .
+      md:Model.description a rdf:Property ; rdfs:domain md:FullModel .
+      md:Model.version a rdf:Property ; rdfs:domain md:FullModel .
+      """;
+
   private static Model parse(String ttl) {
     Model m = ModelFactory.createDefaultModel();
     RDFParser.fromString(ttl, Lang.TURTLE).parse(m);
@@ -113,6 +129,30 @@ public class EndpointSchemaLoaderTest {
         "schema graph maps to all profiles",
         schemaScope.contains(VersionIri.of(EQ_VERSION))
             && schemaScope.contains(VersionIri.of(TP_VERSION)));
+  }
+
+  @Test
+  public void mapsGraphWithHeaderAndDataToTheDataProfile() {
+    String header =
+        """
+        @prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+        <urn:uuid:m> a md:FullModel ; md:Model.description "d" ; md:Model.version "1" .
+        """;
+    Dataset ds = datasetWithSchema();
+    ds.addNamedModel("http://ex.org/schema/header", parse(HEADER_SCHEMA));
+    ds.addNamedModel(
+        "http://ex.org/data/tp",
+        parse(header + "<http://ex.org/n1> a <http://iec.ch/TC57/CIM100#TopologicalNode> ."));
+    ds.addNamedModel("http://ex.org/data/header", parse(header));
+
+    var scope = EndpointSchemaLoader.load(new DatasetSparqlGraphSource(ds)).namedGraphScope();
+
+    assertEquals(
+        List.of(VersionIri.of(TP_VERSION)),
+        scope.get(NodeFactory.createURI("http://ex.org/data/tp")));
+    assertEquals(
+        List.of(VersionIri.of("http://iec.ch/TC57/CIM100#Package_FileHeaderProfile")),
+        scope.get(NodeFactory.createURI("http://ex.org/data/header")));
   }
 
   @Test

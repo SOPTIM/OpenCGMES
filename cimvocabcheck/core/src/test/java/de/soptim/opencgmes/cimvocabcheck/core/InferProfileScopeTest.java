@@ -20,11 +20,14 @@ package de.soptim.opencgmes.cimvocabcheck.core;
 
 import static org.junit.Assert.*;
 
+import de.soptim.opencgmes.cimvocabcheck.core.schema.ProfileSchema;
 import de.soptim.opencgmes.cimvocabcheck.core.schema.RdfsSchemaIndex;
 import de.soptim.opencgmes.cimvocabcheck.core.shacl.ShaclValidationResult;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import org.apache.jena.graph.Graph;
+import org.apache.jena.graph.NodeFactory;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFParser;
 import org.apache.jena.sparql.graph.GraphFactory;
@@ -50,6 +53,7 @@ public class InferProfileScopeTest {
   private static final String PROFILE_EQ = "http://example.org/profile/EQ/1.0";
   private static final String PROFILE_TP = "http://example.org/profile/TP/1.0";
   private static final String PROFILE_DY = "http://example.org/profile/DY/1.0";
+  private static final String PROFILE_HEADER = "http://example.org/profile/Header/1.0";
 
   private SparqlValidationApi api;
 
@@ -172,6 +176,59 @@ public class InferProfileScopeTest {
     Collection<VersionIri> scope = api.inferProfileScope(shapes);
 
     assertEquals("unknown-terms-only → fallback to all profiles", 3, scope.size());
+  }
+
+  // ============================================================================================
+  // inferProfileScope — file header profiles
+  // ============================================================================================
+
+  @Test
+  public void inferScope_headerTermsOnly_returnsAllProfiles() {
+    api = new SparqlValidationApi(indexWithHeaderProfile());
+
+    Collection<VersionIri> scope =
+        api.inferProfileScope(
+            parse(
+                """
+                @prefix sh: <http://www.w3.org/ns/shacl#> .
+                @prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+                [] sh:targetClass md:FullModel .
+                """));
+
+    assertEquals(
+        Set.of(VersionIri.of(PROFILE_EQ), VersionIri.of(PROFILE_HEADER)), Set.copyOf(scope));
+  }
+
+  @Test
+  public void validateShacl_headerTermInListOfDataShape_isKnown() {
+    api = new SparqlValidationApi(indexWithHeaderProfile());
+
+    ShaclValidationResult result =
+        api.validateShacl(
+            parse(
+                """
+                @prefix sh: <http://www.w3.org/ns/shacl#> .
+                @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+                @prefix cim: <http://iec.ch/TC57/CIM100#> .
+                @prefix md: <http://iec.ch/TC57/61970-552/ModelDescription/1#> .
+                [] sh:targetClass cim:ACLineSegment ;
+                   sh:property [ sh:path rdf:type ; sh:in ( cim:ACLineSegment md:FullModel ) ] .
+                """));
+
+    assertEquals(List.of(), result.shapeAnnotations());
+  }
+
+  private static RdfsSchemaIndex indexWithHeaderProfile() {
+    return RdfsSchemaIndex.builder()
+        .addProfile(PROFILE_EQ, List.of(CLASS_AC_LINE), List.of(PROP_R))
+        .addHeaderProfile(
+            ProfileSchema.minimal(
+                VersionIri.of(PROFILE_HEADER),
+                Set.of(
+                    NodeFactory.createURI(
+                        "http://iec.ch/TC57/61970-552/ModelDescription/1#FullModel")),
+                Set.of()))
+        .build();
   }
 
   // ============================================================================================

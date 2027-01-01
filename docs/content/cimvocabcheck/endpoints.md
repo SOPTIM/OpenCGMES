@@ -41,7 +41,9 @@ flowchart TD
    **exactly one** profile is *discriminating* (the "this property is in EQ but in no other profile"
    signal); the graph is assigned to the profile with the **most discriminating terms**, with the
    total number of matching terms as a tie-break. A graph whose sampled terms match no profile is
-   left **unmatched**.
+   left **unmatched**. A graph is mapped to a file header profile only if it matches no other
+   profile: a graph that holds its model header (`md:FullModel`) next to the data gets the profile of
+   the data, and the header terms are reported as unknown there.
 
 Classification only ever **samples** a graph to decide which profile it is — it never validates the
 instance data.

@@ -51,8 +51,13 @@ graph LR
 ```
 
 Each profile is keyed by its `owl:versionIRI` (CGMES 3.0) or its `cims:isFixed` version IRIs
-(CGMES 2.4.15). A query can be validated against **all** profiles, a **subset**, or **per-graph**
-profile scopes — see [profile scope on the API page](/cimvocabcheck/api#profile-scope).
+(CGMES 2.4.15). The file header profile is indexed too, so the IEC 61970-552 header terms (`md:`,
+`dm:`) are known wherever it is in scope: against all profiles, and in the scope inferred for a
+shapes file, which always includes it. An explicit subset or per-graph scope has to list it. A
+header profile without a version IRI (for example the CGMES 2.4.15 `FileHeader`) is keyed by its
+profile package, `cim:Package_FileHeaderProfile`. A query can be validated against **all** profiles,
+a **subset**, or **per-graph** profile scopes — see
+[profile scope on the API page](/cimvocabcheck/api#profile-scope).
 
 ## Profile dependencies
 

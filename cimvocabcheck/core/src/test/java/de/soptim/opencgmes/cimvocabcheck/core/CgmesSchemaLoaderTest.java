@@ -100,6 +100,20 @@ public class CgmesSchemaLoaderTest {
         "skipped entry must name the bad file", result.skippedFiles().get(0).contains("bad.rdf"));
   }
 
+  @Test
+  public void loadIndexWithSources_headerProfile_mapsItsKeyToItsFile() throws Exception {
+    Path header = writeRdf("header.rdf", MINIMAL_CIM17_HEADER_RDF);
+
+    CgmesSchemaLoader.LoadedIndex result =
+        CgmesSchemaLoader.fromFiles(List.of(header)).loadIndexWithSources();
+
+    assertEquals(
+        header,
+        result
+            .sourcePaths()
+            .get(VersionIri.of("http://iec.ch/TC57/CIM100#Package_FileHeaderProfile")));
+  }
+
   private Path writeRdf(String name, String content) throws IOException {
     Path file = tmp.newFile(name).toPath();
     Files.writeString(file, content);
@@ -121,6 +135,25 @@ public class CgmesSchemaLoaderTest {
         <rdf:Description rdf:about="http://entsoe.eu/TestExt#TestVersion.entsoeURI">
           <rdfs:domain rdf:resource="http://entsoe.eu/TestExt#TestVersion"/>
           <cims:isFixed rdf:datatype="http://www.w3.org/2001/XMLSchema#string">http://example.org/TestProfile/1</cims:isFixed>
+        </rdf:Description>
+      </rdf:RDF>
+      """;
+
+  /** A CIM 17 file header profile without an owl:versionIRI, as CGMES 3.0's 2019 header RDFS. */
+  private static final String MINIMAL_CIM17_HEADER_RDF =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+               xmlns:cims="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#"
+               xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+               xmlns:cim="http://iec.ch/TC57/CIM100#"
+               xml:base="http://iec.ch/TC57/CIM100">
+        <rdf:Description rdf:about="#Package_FileHeaderProfile">
+          <rdf:type rdf:resource="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#ClassCategory"/>
+        </rdf:Description>
+        <rdf:Description rdf:about="http://iec.ch/TC57/61970-552/ModelDescription/1#FullModel">
+          <rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+          <cims:belongsToCategory rdf:resource="#Package_FileHeaderProfile"/>
         </rdf:Description>
       </rdf:RDF>
       """;
